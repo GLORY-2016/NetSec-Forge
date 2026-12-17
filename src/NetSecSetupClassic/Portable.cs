@@ -68,6 +68,44 @@ namespace NetSecSetup
                 "\"\r\nset \"PATH=%JAVA_HOME%\\bin;%PATH%\"\r\n\"%~dp0" + relative + "\"\r\n", Encoding.ASCII);
         }
 
+        // Keep validation on ordinary, fully normalized Windows paths. Apply the
+        // extended prefix only for disk access so extraction is independent of
+        // the system's optional long-path policy. Targets are local folders.
+        internal static string DiskPath(string path)
+        {
+            string full = Path.GetFullPath(path);
+            if (!Regex.IsMatch(full, @"^[A-Za-z]:\\")) throw new InvalidDataException("Expected a local drive.");
+            return @"\\?\" + full;
+        }
+
+        private static void Unpack(string archive, string stage)
+        {
+            using (var zip = ZipFile.OpenRead(archive))
+            {
+                foreach (var entry in zip.Entries)
+                {
+                    string name = entry.FullName.Replace('/', '\\');
+                    if (String.IsNullOrEmpty(name) || name.Contains(":") || Path.IsPathRooted(name) ||
+                        name.Split('\\').Any(p => p.EndsWith(".") || p.EndsWith(" ")))
+                        throw new InvalidDataException("Invalid path in archive.");
+                    string full = Path.GetFullPath(Path.Combine(stage, name));
+                    if (!full.StartsWith(stage + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Path outside extraction folder.");
+                    string path = DiskPath(full);
+                    if (name.EndsWith("\\"))
+                    {
+                        if (entry.Length != 0) throw new InvalidDataException("Invalid directory entry.");
+                        Directory.CreateDirectory(path);
+                        continue;
+                    }
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    entry.ExtractToFile(path, false);
+                    if (new FileInfo(path).Length != entry.Length)
+                        throw new InvalidDataException("Extracted length does not match archive.");
+                }
+            }
+        }
+
         internal static string Extract(string archive, string target, bool ghidra, string home, Action<string> log)
         {
             string stage = target + ".new-" + Guid.NewGuid().ToString("N");
@@ -75,20 +113,10 @@ namespace NetSecSetup
             Directory.CreateDirectory(stage);
             try
             {
-                using (var zip = ZipFile.OpenRead(archive))
-                {
-                    foreach (var entry in zip.Entries)
-                    {
-                        var full = Path.GetFullPath(Path.Combine(stage, entry.FullName));
-                        if (entry.FullName.Contains(":") || Path.IsPathRooted(entry.FullName) ||
-                            !full.StartsWith(stage + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("Invalid path in archive.");
-                    }
-                }
-                ZipFile.ExtractToDirectory(archive, stage);
-                if (!Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories).Any())
+                Unpack(archive, stage);
+                if (!Directory.EnumerateFiles(DiskPath(stage), "*", SearchOption.AllDirectories).Any())
                     throw new InvalidDataException("Empty archive.");
-                if (ghidra) PrepareGhidra(stage, home);
+                if (ghidra) PrepareGhidra(DiskPath(stage), home);
 
                 bool previous = Directory.Exists(target);
                 if (previous)
@@ -109,7 +137,7 @@ namespace NetSecSetup
                     "Extracted for manual review. No scripts have been run: " + result);
                 return result;
             }
-            finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+            finally { if (Directory.Exists(stage)) Directory.Delete(DiskPath(stage), true); }
         }
     }
 }

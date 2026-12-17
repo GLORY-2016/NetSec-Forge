@@ -76,7 +76,7 @@ namespace NetSecSetup
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
-            finally { Directory.Delete(root, true); }
+            finally { Directory.Delete(Portable.DiskPath(root), true); }
         }
 
         // Optional hosted-Windows packaging check. No application code from the ZIP is executed.
@@ -227,6 +227,10 @@ namespace NetSecSetup
             Reject(() => Portable.Extract(zip,target,true,jdk, Console.WriteLine), "incorrect launcher");
             Check(File.Exists(old), "invalid archive keeps previous working copy");
             File.Delete(zip);
+            using (var z = ZipFile.Open(zip, ZipArchiveMode.Create)) z.CreateEntry("../outside.txt");
+            Reject(() => Portable.Extract(zip,target,false,null, Console.WriteLine), "archive traversal rejected before applying extended prefix");
+            Check(File.Exists(old) && !File.Exists(Path.Combine(root,"outside.txt")), "path rejection leaves existing copy intact");
+            File.Delete(zip);
             Directory.CreateDirectory(Path.Combine(fixture,"support"));
             Directory.CreateDirectory(Path.Combine(fixture,"Ghidra"));
             File.WriteAllText(Path.Combine(fixture,"ghidraRun.bat"),"fixture");
@@ -237,7 +241,7 @@ namespace NetSecSetup
             using (var z = ZipFile.Open(zip, ZipArchiveMode.Update))
             using (var writer = new StreamWriter(z.CreateEntry(deep).Open())) writer.Write("fixture");
             string launcher = Portable.Extract(zip, target, true, jdk, Console.WriteLine);
-            Check(File.ReadAllText(Path.Combine(target, deep)) == "fixture", "extract and open paths longer than 260 characters");
+            Check(File.ReadAllText(Portable.DiskPath(Path.Combine(target, deep))) == "fixture", "extract and open paths longer than 260 characters");
             Check(File.ReadAllText(launcher).Contains("JAVA_HOME=" + jdk) && File.ReadAllText(launcher).Contains("input\\ghidraRun.bat"), "local launcher points at the exact nested entry point");
             Check(Directory.GetDirectories(root, "installed.previous-*").Length == 1, "previous version retained");
             File.WriteAllText(release,"JAVA_VERSION=\"21.0.2\"\nOS_ARCH=\"x86_64\"");
