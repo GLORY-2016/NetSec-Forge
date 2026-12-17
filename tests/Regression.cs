@@ -64,11 +64,31 @@ namespace NetSecSetup
                 Engine(c);
                 Transfer(root);
                 Archives(root);
+                if (Environment.GetEnvironmentVariable("FORGE_PACKAGE_CHECK") == "1")
+                    PublishedArchive(c, root);
                 Console.WriteLine("ALL " + checks + " OFFLINE CHECKS PASSED");
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
             finally { Directory.Delete(root, true); }
+        }
+
+        // Optional hosted-Windows packaging check. No application code from the ZIP is executed.
+        static void PublishedArchive(Catalog catalog, string root)
+        {
+            System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+            string jdk = Environment.GetEnvironmentVariable("JAVA_HOME_25_X64") ?? Portable.LocateJdk();
+            Check(Portable.IsJdk25(jdk), "hosted Windows 64-bit JDK 25 recognized");
+            string hash;
+            var asset = Downloads.Latest(catalog.Find("Ghidra"), out hash);
+            Check(asset.name == "ghidra_12.2_PUBLIC_20261016.zip" &&
+                hash == "2c2cd776db3c1f6a097ba418922378ac3649cadd5e844a6f5f088ae628a7be67",
+                "published archive and digest match reviewed metadata");
+            string archive = Path.Combine(root, "published.zip");
+            Downloads.Fetch(asset.browser_download_url, archive, asset.size, hash, n => {}, Console.WriteLine);
+            Check(new FileInfo(archive).Length == 569712708, "verified full publisher download");
+            string launcher = Portable.Extract(archive, Path.Combine(root, "Ghidra"), true, jdk, Console.WriteLine);
+            Check(File.Exists(launcher), "verified real package layout and generated starter without running it");
         }
 
         static void Plans(Catalog c)
