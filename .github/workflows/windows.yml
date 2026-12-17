@@ -31,7 +31,6 @@ jobs:
           }
           (Get-FileHash $exe).Hash
       - name: Run offline regression tests
-        if: hashFiles('tests/Run.cmd') != ''
         shell: cmd
         run: call tests\Run.cmd
       - uses: actions/upload-artifact@v4

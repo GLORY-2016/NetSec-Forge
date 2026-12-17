@@ -1,0 +1,180 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace NetSecSetup
+{
+    // All operations are local. The tests never run a real installer or contact a service.
+    internal static class Regression
+    {
+        static int checks;
+        static void Check(bool condition, string name)
+        {
+            if (!condition) throw new Exception("FAIL: " + name);
+            Console.WriteLine("PASS: " + name);
+            checks++;
+        }
+
+        static void Reject(Action action, string name)
+        {
+            bool rejected = false;
+            try { action(); }
+            catch (InvalidDataException) { rejected = true; }
+            catch (EndOfStreamException) { rejected = true; }
+            Check(rejected, name);
+        }
+
+        static int Main(string[] args)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "Forge Test " + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var exe = Assembly.Load(File.ReadAllBytes(Path.Combine(args[0], "NetSecSetup.exe")));
+                using (var stream = exe.GetManifestResourceStream("NetSecSetup.packages.json"))
+                using (var reader = new StreamReader(stream))
+                    Check(reader.ReadToEnd() == Catalog.Embedded(), "built EXE contains exact source catalog");
+                Check(exe.GetManifestResourceNames().Contains("NetSecSetup.logo.png"), "standalone logo");
+                var c = Catalog.Load(root);
+                var sidecar = Catalog.Load(args[0]);
+                Check(c.Items.Count == 34 && c.Items.Select(p => p.Name).SequenceEqual(sidecar.Items.Select(p => p.Name)), "standalone and publish catalogs agree");
+                for (int i = 0; i < 4; i++)
+                {
+                    var preset = SetupForm.PresetNames(i);
+                    Check(c.Plan(preset).Count >= preset.Length, "valid preset " + i);
+                }
+                Check(Program.RunCommand(c, new[] { "--plan", "ghidra", "Docker Desktop" }) == 0, "CLI dry run");
+                Check(c.Plan(new[] { "Visual Studio Community" })[0].Name == "Visual Studio", "legacy CLI alias");
+                Reject(() => c.Plan(new[] { "Git", "missing" }), "unknown selection is not silently dropped");
+                string custom = Path.Combine(root, "custom-packages.json");
+                File.WriteAllText(custom, "{\"Packages\":[{\"Name\":\"Git\",\"Id\":\"Git.Git\",\"Category\":\"Custom\",\"InstallerKind\":\"Winget\"}]}");
+                Check(Catalog.Load(root).Find("git").Category == "Custom", "custom catalog override");
+                File.WriteAllText(custom, "{\"Packages\":[],\"Dependencies\":{\"Git\":[\"Python\"],\"Python\":[\"Git\"]}}");
+                Reject(() => Catalog.Load(root), "circular graph rejected");
+                File.WriteAllText(custom, "{\"Packages\":[],\"Dependencies\":{\"Git\":[\"Unknown\"]}}");
+                Reject(() => Catalog.Load(root), "missing dependency rejected");
+                File.Delete(custom);
+
+                Plans(c);
+                Engine(c);
+                Transfer(root);
+                Archives(root);
+                Console.WriteLine("ALL " + checks + " OFFLINE CHECKS PASSED");
+                return 0;
+            }
+            catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+            finally { Directory.Delete(root, true); }
+        }
+
+        static void Plans(Catalog c)
+        {
+            var p = new InstallPlan(c, new[] { "Docker Desktop", "Ghidra", "Git", "Java JDK 25" });
+            Check(String.Join("|", p.Items.Select(i => i.Name)) == "WSL + Ubuntu|Docker Desktop|Java JDK 25|Ghidra|Git", "topological order, deduplication");
+            var called = new List<string>();
+            p.Run(item =>
+            {
+                called.Add(item.Name);
+                if (item.Name == "WSL + Ubuntu") return Outcome.Restart;
+                if (item.Name == "Java JDK 25") throw new IOException("simulated failure");
+                return Outcome.Present;
+            }, Console.WriteLine, (i,r) => {});
+            Check(!called.Contains("Ghidra") && !called.Contains("Docker Desktop"), "failed and pending prerequisites block dependents");
+            Check(called.Contains("Git") && p.CanRetry && p.ExitCode() == 1, "independent selection continues after exception");
+            called.Clear();
+            p.Run(item => { called.Add(item.Name); return Outcome.Installed; }, Console.WriteLine, (i,r) => {});
+            Check(String.Join("|", called) == "Java JDK 25|Ghidra", "retry prerequisites before previously blocked package");
+            Check(p.ExitCode() == 3010 && !p.CanRetry && !p.Summary().Contains("Failed"), "retry updates final status and preserves reboot");
+            var q = new InstallPlan(c, new[] { "Git" });
+            q.Run(i => Outcome.Unverified, Console.WriteLine, (i,r) => {});
+            Check(q.CanRetry && q.ExitCode() != 0, "uncertain results are not successes");
+            q.Run(i => Outcome.Installed, Console.WriteLine, (i,r) => {});
+            Check(q.ExitCode() == 0 && q.Summary() == "Installed: 1", "successful retry removes previous warning");
+        }
+
+        static void Engine(Catalog c)
+        {
+            var engine = new Installer(Console.WriteLine, (i,n) => {}, false);
+            engine.Delay = n => {};
+            engine.Run = (file, args) => new Installer.Result { Code = 0, Output = "Git.Git" };
+            Check(engine.Install(c.Find("Git")) == Outcome.Present, "skip already-present WinGet package");
+            engine.Run = (file, args) => new Installer.Result { Code = 0, Output = "unrelated" };
+            Check(engine.Install(c.Find("Git")) == Outcome.Unverified, "success code without matching installed record");
+            engine.FindJava = () => null;
+            Check(engine.Install(c.Find("Java JDK 25")) == Outcome.Unverified, "WinGet status cannot stand in for a JDK");
+            int calls = 0;
+            engine.Run = (file, args) =>
+            {
+                if (args.StartsWith("list ")) return new Installer.Result { Code = calls < 2 ? 1 : 0, Output = "Git.Git" };
+                calls++;
+                return new Installer.Result { Code = calls < 2 ? 1618 : 0, Output = "" };
+            };
+            Check(engine.Install(c.Find("Git")) == Outcome.Installed && calls == 2, "busy MSI followed by verified install");
+            engine.Run = (file, args) => new Installer.Result { Code = 3010, Output = "" };
+            Check(engine.Install(c.Find("Git")) == Outcome.Restart, "3010 does not report ready");
+            Check(Installer.Restart(unchecked((int)0x8A150109)) && !Installer.Restart(unchecked((int)0x8A15010A)), "WinGet reboot needs finish vs retry");
+            engine.Run = (file, args) => new Installer.Result { Code = 0, Output = "Ubuntu\r\n" };
+            Check(engine.Install(c.Find("WSL + Ubuntu")) == Outcome.Present, "WSL checks for actual Ubuntu entry");
+        }
+
+        static void Transfer(string root)
+        {
+            string dest = Path.Combine(root, "setup.exe");
+            var bytes = Encoding.ASCII.GetBytes("abc");
+            Reject(() => Downloads.CopyChecked(new MemoryStream(bytes), dest, 4, null, x=>{}), "truncated file");
+            Reject(() => Downloads.CopyChecked(new MemoryStream(bytes), dest, 3, new string('a',64), x=>{}), "wrong digest");
+            Reject(() => Downloads.CopyChecked(new MemoryStream(), dest, -1, null, x=>{}), "empty file");
+            Check(!File.Exists(dest) && !File.Exists(dest + ".part"), "failed download leaves no runnable file");
+            int percent = 0;
+            Downloads.CopyChecked(new MemoryStream(bytes), dest, 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", n=>percent=n);
+            Check(percent == 100 && File.ReadAllText(dest) == "abc", "download committed after hash verification");
+            var release = new JavaScriptSerializer().Deserialize<ReleaseInfo>("{\"assets\":[{\"name\":\"unrelated.exe\",\"size\":4},{\"name\":\"ghidra_12.2_PUBLIC_20261016.zip\",\"size\":10,\"digest\":\"sha256:" + new string('a',64) + "\"}]}");
+            var asset = Downloads.Choose("Ghidra", release.assets);
+            Check(asset.size == 10 && Downloads.Hash(asset,release.assets,s=>"") == new string('a',64), "typed release JSON and digest");
+            Reject(() => Downloads.Choose("GNS3", release.assets), "never pick unrelated installer");
+            Reject(() => Downloads.Hash(release.assets[0],release.assets,s=>""), "missing checksum");
+            Reject(() => Downloads.Https("http://example.invalid/file"), "unencrypted URL");
+            Reject(() => Downloads.FolderName(".."), "unsafe folder name");
+        }
+
+        static void Archives(string root)
+        {
+            string jdk = Path.Combine(root, "fake-jdk"); string bin = Path.Combine(jdk,"bin");
+            Directory.CreateDirectory(bin);
+            File.WriteAllText(Path.Combine(bin,"java.exe"),"fixture");
+            string release = Path.Combine(jdk,"release");
+            File.WriteAllText(release,"JAVA_VERSION=\"25.0.1\"\nOS_ARCH=\"x86_64\"");
+            Check(!Portable.IsJdk25(jdk), "JRE alone cannot satisfy JDK dependency");
+            File.WriteAllText(Path.Combine(bin,"javac.exe"),"fixture");
+            Check(Portable.IsJdk25(jdk), "complete x64 JDK metadata");
+            string target = Path.Combine(root,"installed");
+            Directory.CreateDirectory(target);
+            string old = Path.Combine(target,"old.txt");
+            File.WriteAllText(old,"keep");
+            string fixture = Path.Combine(root,"input");
+            Directory.CreateDirectory(fixture);
+            string zip = Path.Combine(root,"download.zip");
+            File.WriteAllText(Path.Combine(fixture,"pyghidraRun.bat"),"fixture");
+            ZipFile.CreateFromDirectory(fixture,zip);
+            Reject(() => Portable.Extract(zip,target,true,jdk, Console.WriteLine), "incorrect launcher");
+            Check(File.Exists(old), "invalid archive keeps previous working copy");
+            File.Delete(zip);
+            Directory.CreateDirectory(Path.Combine(fixture,"support"));
+            Directory.CreateDirectory(Path.Combine(fixture,"Ghidra"));
+            File.WriteAllText(Path.Combine(fixture,"ghidraRun.bat"),"fixture");
+            File.WriteAllText(Path.Combine(fixture,"support","launch.bat"),"fixture");
+            File.WriteAllText(Path.Combine(fixture,"Ghidra","application.properties"),"application.java.min=25\napplication.java.max=\n");
+            ZipFile.CreateFromDirectory(fixture, zip, CompressionLevel.Fastest, true);
+            string launcher = Portable.Extract(zip, target, true, jdk, Console.WriteLine);
+            Check(File.ReadAllText(launcher).Contains("JAVA_HOME=" + jdk) && File.ReadAllText(launcher).Contains("input\\ghidraRun.bat"), "local launcher points at the exact nested entry point");
+            Check(Directory.GetDirectories(root, "installed.previous-*").Length == 1, "previous version retained");
+            File.WriteAllText(release,"JAVA_VERSION=\"21.0.2\"\nOS_ARCH=\"x86_64\"");
+            Reject(() => Portable.Extract(zip, target, true, jdk, Console.WriteLine), "reject obsolete JDK and retain launcher");
+            Check(File.Exists(launcher), "bad upgrade cannot remove current files");
+        }
+    }
+}
