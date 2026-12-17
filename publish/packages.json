@@ -57,7 +57,7 @@
     {
       "Name": "Visual Studio",
       "Id": "Microsoft.VisualStudio.2022.Community",
-      "Description": "Full-featured IDE for .NET and C++ development (Community edition).",
+      "Description": "Community IDE. Add workloads in Visual Studio Installer after setup.",
       "Category": "Development",
       "InstallerKind": "Winget",
       "SelectedByDefault": true,
@@ -75,7 +75,7 @@
     {
       "Name": "WSL + Ubuntu",
       "Id": "Ubuntu",
-      "Description": "Linux environment for Windows.",
+      "Description": "May require a reboot. Open Ubuntu afterwards to create your Linux user.",
       "Category": "Development",
       "InstallerKind": "Wsl",
       "SelectedByDefault": false,
@@ -84,7 +84,7 @@
     {
       "Name": "Google Chrome",
       "Id": null,
-      "Description": "Google web browser. Installed from Google's official direct download (bypasses an unrelated, intermittently-broken community winget listing).",
+      "Description": "Google's signed 64-bit Enterprise MSI.",
       "Category": "Web Browsers",
       "InstallerKind": "DirectUrl",
       "SelectedByDefault": false,
@@ -121,7 +121,7 @@
     {
       "Name": "Wireshark",
       "Id": "WiresharkFoundation.Wireshark",
-      "Description": "Network traffic analyzer.",
+      "Description": "Packet analysis. For live capture, check the Npcap driver after setup.",
       "Category": "Networking & Security",
       "InstallerKind": "Winget",
       "SelectedByDefault": false,
@@ -139,7 +139,7 @@
     {
       "Name": "GNS3",
       "Id": "GNS3",
-      "Description": "Network emulation platform. Installed from the official GNS3 all-in-one installer on GitHub (not published on winget).",
+      "Description": "All-in-one Windows installer. Additional drivers may require confirmation.",
       "Category": "Networking & Security",
       "InstallerKind": "GitHub",
       "SelectedByDefault": false,
@@ -167,7 +167,7 @@
     {
       "Name": "Win11Debloat",
       "Id": "Win11Debloat",
-      "Description": "Remove Windows bloatware, telemetry, and unwanted apps. (Recommended for advanced users)",
+      "Description": "Download for manual review only. No system changes are run automatically.",
       "Category": "System Utilities",
       "InstallerKind": "GitHub",
       "SelectedByDefault": false,
@@ -177,7 +177,7 @@
     {
       "Name": "Java JDK 21",
       "Id": "EclipseAdoptium.Temurin.21.JDK",
-      "Description": "Required by Ghidra; added automatically when needed.",
+      "Description": "Optional JDK for projects that target Java 21.",
       "Category": "Reverse Engineering",
       "InstallerKind": "Winget",
       "SelectedByDefault": false,
@@ -186,16 +186,137 @@
     {
       "Name": "Ghidra",
       "Id": "Ghidra",
-      "Description": "Reverse-engineering framework. Installed from the official NSA GitHub releases (not published on winget).",
+      "Description": "Portable application. Includes a local launcher configured for JDK 25.",
       "Category": "Reverse Engineering",
       "InstallerKind": "GitHub",
       "SelectedByDefault": false,
       "UseNameLookup": false,
       "GitHubUrl": "https://github.com/NationalSecurityAgency/ghidra"
+    },
+    {
+      "Name": "Java JDK 25",
+      "Id": "EclipseAdoptium.Temurin.25.JDK",
+      "Description": "64-bit development kit for Java 25 applications.",
+      "Category": "Development",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "VLC",
+      "Id": "VideoLAN.VLC",
+      "Description": "Audio and video player.",
+      "Category": "Everyday apps",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "SumatraPDF",
+      "Id": "SumatraPDF.SumatraPDF",
+      "Description": "Lightweight PDF and e-book reader.",
+      "Category": "Everyday apps",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "LibreOffice",
+      "Id": "TheDocumentFoundation.LibreOffice",
+      "Description": "Offline documents, spreadsheets and presentations.",
+      "Category": "Everyday apps",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "Notepad++",
+      "Id": "Notepad++.Notepad++",
+      "Description": "Text and code editor.",
+      "Category": "Everyday apps",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "Everything",
+      "Id": "voidtools.Everything",
+      "Description": "Fast local file search.",
+      "Category": "Everyday apps",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "ShareX",
+      "Id": "ShareX.ShareX",
+      "Description": "Screenshots and screen recording.",
+      "Category": "Everyday apps",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "PowerToys",
+      "Id": "Microsoft.PowerToys",
+      "Description": "Window layouts, file tools and keyboard utilities.",
+      "Category": "System Utilities",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "Windows Terminal",
+      "Id": "Microsoft.WindowsTerminal",
+      "Description": "Terminal for Windows shells and WSL.",
+      "Category": "Development",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "Node.js LTS",
+      "Id": "OpenJS.NodeJS.LTS",
+      "Description": "JavaScript runtime including npm.",
+      "Category": "Development",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "Visual C++ x64",
+      "Id": "Microsoft.VCRedist.2015+.x64",
+      "Description": "Microsoft C++ runtime for 64-bit programs.",
+      "Category": "Runtimes",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": "Visual C++ x86",
+      "Id": "Microsoft.VCRedist.2015+.x86",
+      "Description": "Microsoft C++ runtime for 32-bit programs on 64-bit Windows.",
+      "Category": "Runtimes",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
+    },
+    {
+      "Name": ".NET Desktop Runtime 10",
+      "Id": "Microsoft.DotNet.DesktopRuntime.10",
+      "Description": "Runtime for .NET 10 desktop applications.",
+      "Category": "Runtimes",
+      "InstallerKind": "Winget",
+      "SelectedByDefault": false,
+      "UseNameLookup": false
     }
   ],
   "Dependencies": {
-    "Docker Desktop": ["WSL + Ubuntu"],
-    "Ghidra": ["Java JDK 21"]
+    "Docker Desktop": [
+      "WSL + Ubuntu"
+    ],
+    "Ghidra": [
+      "Java JDK 25"
+    ]
   }
 }

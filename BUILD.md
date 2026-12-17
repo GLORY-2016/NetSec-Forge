@@ -1,37 +1,32 @@
-# Building the Application
+# Build and test NetSec Forge
 
-The project uses Windows' built-in .NET Framework compiler (`csc.exe`). No .NET SDK, NuGet, or internet connection required for building.
+## Windows x64 build
 
-## Build Command
+Use a Windows 10 or 11 x64 development machine with .NET Framework 4.8. The build uses the Framework compiler under `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319`. It does not restore NuGet packages. No network or administrator rights are needed to compile in a writable directory.
 
-Close any running copy of the application, then double-click `Build-PortableExe.cmd` in the project root. It creates:
+Close running copies of the app. In Command Prompt at the repository root, run these two commands in order.
 
+```bat
+call Build-PortableExe.cmd
+call tests\Run.cmd
 ```
-publish\NetSecSetup.exe
-publish\packages.json
+
+Check each exit code before continuing. The first command compiles the C# files in `src\NetSecSetupClassic`, applies the manifest, and embeds the logo and catalog. It creates the executable, a matching editable catalog and a logo in `publish`. The executable is self-contained with respect to these assets. Its manifest requests administrator rights at launch.
+
+## Verification
+
+The offline suite compiles the same source with a test entry point and inspects the built executable's resources. It exercises Windows Forms presets and search, dependency order, retry and restart handling, partial transfers, ZIP validation, long paths and Java detection. Installer processes are simulated. Temporary test files are removed after the checks.
+
+An optional integration check downloads the Chrome enterprise MSI and checks its Google signature without installing it. It also checks the reviewed Ghidra 12.2 filename, size and SHA-256 against the latest release, extracts it into a temporary folder and verifies launcher generation with a real 64-bit JDK 25. It does not start the application. Allow several GB of free disk space. Use a standard Program Files JDK location or set `JAVA_HOME_25_X64` to its root. If the upstream release changes, review its requirements and digest before changing the test fixture.
+
+```bat
+set "FORGE_PACKAGE_CHECK=1"
+call tests\Run.cmd
+set "FORGE_PACKAGE_CHECK="
 ```
 
-## Requirements for Building
+## Distribution
 
-- Windows 10/11 with .NET Framework 4.0+ (pre-installed)
-- The source file: `src\NetSecSetupClassic\Program.cs`
-- The manifest: `src\NetSecSetupClassic\app.manifest`
-- The package config: `src\NetSecSetupClassic\packages.json`
+GitHub Actions builds a fresh copy on Windows and publishes the three files as a temporary artifact. Download a successful build, check its SHA-256 and extract into a new folder. Keep v1.2 catalogs separate. Windows builds are unsigned by default.
 
-## What the End User Needs
-
-- Windows 10/11 (64-bit)
-- Administrator approval (UAC)
-- Internet connection (to download selected applications)
-- `winget` / **App Installer** (included with Windows 11; auto-prompts if missing)
-
-Nothing else needs to be installed before running `NetSecSetup.exe`.
-
-## Publishing
-
-1. Run `Build-PortableExe.cmd`
-2. Create a GitHub Release
-3. Upload `publish\NetSecSetup.exe` and `publish\packages.json` as release assets
-4. Users download and run the EXE directly
-
-For public releases, code-signing the EXE is recommended to reduce SmartScreen warnings.
+Before publishing a public release, verify on a clean Windows VM with App Installer and a working WinGet alias. Check the standalone EXE and the extracted folder separately. Review the install plan, test the Fresh PC preset, test recovery after a reboot and confirm the selected programs can start as a standard user. Sign the final binary with the publisher's code-signing certificate when available and provide the SHA-256 of the exact archive distributed.
