@@ -1,9 +1,16 @@
 name: Windows installer checks
 on:
   push:
-    branches: [main, fix/installer-reliability]
+    branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      verify_vendor_packages:
+        description: Check Google MSI signature and the reviewed Ghidra archive
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -33,8 +40,8 @@ jobs:
       - name: Run offline regression tests
         shell: cmd
         run: call tests\Run.cmd
-      - name: Check real publisher archive on the development branch
-        if: github.event_name == 'push' && github.ref == 'refs/heads/fix/installer-reliability'
+      - name: Verify publisher packages without running them
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_vendor_packages
         shell: cmd
         env:
           FORGE_PACKAGE_CHECK: '1'
