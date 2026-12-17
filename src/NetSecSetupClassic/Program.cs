@@ -1,237 +1,82 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
-using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
+
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyProduct("NetSec Forge")]
 
 namespace NetSecSetup
 {
     internal static class Program
     {
-        [STAThread]
-        private static void Main(string[] args)
-        {
-            if (args.Length > 0 && (args[0] == "--install" || args[0] == "-i"))
-            {
-                RunSilentInstall(args);
-                return;
-            }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern bool AttachConsole(uint processId);
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
-            Application.Run(new SetupForm());
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            bool cli = args.Length != 0;
+            if (cli) AttachConsole(0xffffffff);
+            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            try
+            {
+                var catalog = Catalog.Load(AppDomain.CurrentDomain.BaseDirectory);
+                if (cli) return RunCommand(catalog, args);
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                using (var form = new SetupForm(catalog)) Application.Run(form);
+                return 0;
+            }
+            catch (Exception error)
+            {
+                if (cli) Console.Error.WriteLine(error.Message);
+                else MessageBox.Show(error.Message, "NetSec Forge", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 1;
+            }
         }
 
-        private static void RunSilentInstall(string[] args)
+        internal static int RunCommand(Catalog catalog, string[] args)
         {
-            var packagesToInstall = new List<string>();
-            bool autoYes = false;
-
-            for (int i = 1; i < args.Length; i++)
+            if (args[0] != "--install" && args[0] != "-i" && args[0] != "--plan")
             {
-                if (args[i] == "--yes" || args[i] == "-y")
-                {
-                    autoYes = true;
-                }
-                else if (!args[i].StartsWith("-"))
-                {
-                    packagesToInstall.Add(args[i]);
-                }
+                Console.Error.WriteLine("Usage: NetSecSetup.exe --plan|--install <names...> [--yes]");
+                return 1;
             }
-
-            if (packagesToInstall.Count == 0)
-            {
-                Console.WriteLine("Usage: NetSecSetup.exe --install <package1> [package2...] [--yes]");
-                Console.WriteLine("Example: NetSecSetup.exe --install \"WSL + Ubuntu\" \"Visual Studio Code\" \"Docker Desktop\" --yes");
-                return;
-            }
-
-            Console.WriteLine("NetSec Windows Setup - Silent Mode");
-            Console.WriteLine("Packages to install: " + string.Join(", ", packagesToInstall));
-
-            if (!autoYes)
+            bool yes = args.Contains("--yes") || args.Contains("-y");
+            var requested = args.Skip(1).Where(s => s != "--yes" && s != "-y").ToList();
+            if (requested.Count == 0) { Console.Error.WriteLine("Specify at least one package."); return 1; }
+            var plan = new InstallPlan(catalog, requested);
+            Console.WriteLine("Installation order: " + String.Join(", ", plan.Items.Select(p => p.Name)));
+            if (args[0] == "--plan") return 0;
+            if (!yes)
             {
                 Console.Write("Continue? (y/N): ");
-                var input = Console.ReadLine();
-                if (string.IsNullOrEmpty(input) || !input.Equals("y", StringComparison.OrdinalIgnoreCase))
-                {
-                    Console.WriteLine("Cancelled.");
-                    return;
-                }
+                if (!Catalog.Eq(Console.ReadLine(), "y")) return 2;
             }
-
-            var form = new SetupForm();
-            form.RunSilentInstall(packagesToInstall).Wait();
+            var engine = new Installer(Console.WriteLine, (p, n) => { }, false);
+            plan.Run(engine.Install, Console.WriteLine, (p, r) => { });
+            Console.WriteLine(plan.Summary());
+            return plan.ExitCode();
         }
     }
 
     internal sealed class SetupForm : Form
     {
-        private readonly List<PackageEntry> packages = new List<PackageEntry>();
-        private readonly Dictionary<string, List<string>> dependencies = new Dictionary<string, List<string>>();
-
-        private string startupNotice;
-
-        private void LoadPackagesFromJson()
-        {
-            try
-            {
-                var jsonPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "packages.json");
-                if (File.Exists(jsonPath))
-                {
-                    var json = File.ReadAllText(jsonPath);
-                    var serializer = new JavaScriptSerializer();
-                    var data = serializer.Deserialize<Dictionary<string, object>>(json);
-
-                    var packagesList = (List<object>)data["Packages"];
-                    foreach (var pkgObj in packagesList)
-                    {
-                        packages.Add(ParsePackageEntry((Dictionary<string, object>)pkgObj));
-                    }
-
-                    var depsObj = (Dictionary<string, object>)data["Dependencies"];
-                    foreach (var kvp in depsObj)
-                    {
-                        dependencies[kvp.Key] = ((List<object>)kvp.Value).ConvertAll(o => (string)o);
-                    }
-                }
-                else
-                {
-                    LoadDefaultPackages();
-                }
-            }
-            catch
-            {
-                LoadDefaultPackages();
-            }
-        }
-
-        private static PackageEntry ParsePackageEntry(Dictionary<string, object> pkg)
-        {
-            var kind = (string)pkg["InstallerKind"];
-            InstallerKind installerKind;
-            if (kind == "Wsl")
-            {
-                installerKind = InstallerKind.Wsl;
-            }
-            else if (kind == "GitHub")
-            {
-                installerKind = InstallerKind.GitHub;
-            }
-            else if (kind == "DirectUrl")
-            {
-                installerKind = InstallerKind.DirectUrl;
-            }
-            else
-            {
-                installerKind = InstallerKind.Winget;
-            }
-
-            return new PackageEntry(
-                (string)pkg["Name"],
-                pkg.ContainsKey("Id") ? (string)pkg["Id"] : null,
-                pkg.ContainsKey("Description") ? (string)pkg["Description"] : string.Empty,
-                (string)pkg["Category"],
-                installerKind,
-                pkg.ContainsKey("SelectedByDefault") && Convert.ToBoolean(pkg["SelectedByDefault"]),
-                pkg.ContainsKey("UseNameLookup") && Convert.ToBoolean(pkg["UseNameLookup"]),
-                pkg.ContainsKey("GitHubUrl") ? (string)pkg["GitHubUrl"] : null,
-                pkg.ContainsKey("DirectUrl") ? (string)pkg["DirectUrl"] : null
-            );
-        }
-
-        // Lets someone bolt on their own tools, or patch a broken winget id, by dropping
-        // a custom-packages.json next to the exe — no rebuild needed. A "Name" that
-        // matches an existing catalog entry replaces it; anything else is appended.
-        private void LoadCustomPackagesIfPresent()
-        {
-            var customPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "custom-packages.json");
-            if (!File.Exists(customPath))
-            {
-                return;
-            }
-
-            try
-            {
-                var serializer = new JavaScriptSerializer();
-                var data = serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(customPath));
-                var packagesList = (List<object>)data["Packages"];
-                var mergedCount = 0;
-
-                foreach (var pkgObj in packagesList)
-                {
-                    var entry = ParsePackageEntry((Dictionary<string, object>)pkgObj);
-                    var existingIndex = packages.FindIndex(p => p.Name == entry.Name);
-                    if (existingIndex >= 0)
-                    {
-                        packages[existingIndex] = entry;
-                    }
-                    else
-                    {
-                        packages.Add(entry);
-                    }
-                    mergedCount++;
-                }
-
-                if (data.ContainsKey("Dependencies"))
-                {
-                    foreach (var kvp in (Dictionary<string, object>)data["Dependencies"])
-                    {
-                        dependencies[kvp.Key] = ((List<object>)kvp.Value).ConvertAll(o => (string)o);
-                    }
-                }
-
-                if (mergedCount > 0)
-                {
-                    startupNotice = "Loaded " + mergedCount + " entr" + (mergedCount == 1 ? "y" : "ies") + " from custom-packages.json.";
-                }
-            }
-            catch (Exception ex)
-            {
-                startupNotice = "Could not read custom-packages.json: " + ex.Message;
-            }
-        }
-
-        private void LoadDefaultPackages()
-        {
-            packages.AddRange(new[]
-            {
-                new PackageEntry("WinRAR", "RARLab.WinRAR", "Archive manager (commercial, trial available).", "Essentials", InstallerKind.Winget, true),
-                new PackageEntry("7-Zip", "7zip.7zip", "Free, open-source archive manager.", "Essentials", InstallerKind.Winget, false),
-                new PackageEntry("Python", "Python.Python.3.13", "Python programming language.", "Development", InstallerKind.Winget, true),
-                new PackageEntry("Git", "Git.Git", "Version-control system.", "Development", InstallerKind.Winget, true),
-                new PackageEntry(".NET SDK", "Microsoft.DotNet.SDK.10", ".NET 10 SDK (LTS).", "Development", InstallerKind.Winget, true),
-                new PackageEntry("Visual Studio Code", "Microsoft.VisualStudioCode", "Lightweight code editor.", "Development", InstallerKind.Winget, false),
-                new PackageEntry("Visual Studio", "Microsoft.VisualStudio.2022.Community", "Full-featured IDE for .NET and C++ development (Community edition).", "Development", InstallerKind.Winget, true),
-                new PackageEntry("Docker Desktop", "Docker.DockerDesktop", "Containers and local development environments.", "Development", InstallerKind.Winget, false),
-                new PackageEntry("WSL + Ubuntu", "Ubuntu", "Linux environment for Windows.", "Development", InstallerKind.Wsl, false),
-                new PackageEntry("Google Chrome", null, "Google web browser. Installed from Google's official direct download (bypasses an unrelated, intermittently-broken community winget listing).", "Web Browsers", InstallerKind.DirectUrl, false, false, null, "https://dl.google.com/chrome/install/GoogleChromeStandaloneEnterprise64.msi"),
-                new PackageEntry("Brave", "Brave.Brave", "Privacy-focused browser.", "Web Browsers", InstallerKind.Winget, false),
-                new PackageEntry("Mozilla Firefox", "Mozilla.Firefox", "Open-source privacy-focused browser.", "Web Browsers", InstallerKind.Winget, false),
-                new PackageEntry("DuckDuckGo Browser", "DuckDuckGo.DesktopBrowser", "Privacy-focused web browser.", "Web Browsers", InstallerKind.Winget, false),
-                new PackageEntry("Wireshark", "WiresharkFoundation.Wireshark", "Network traffic analyzer.", "Networking & Security", InstallerKind.Winget, false),
-                new PackageEntry("Nmap", "Insecure.Nmap", "Network discovery and port scanner.", "Networking & Security", InstallerKind.Winget, false),
-                new PackageEntry("GNS3", "GNS3", "Network emulation platform. Installed from the official GNS3 all-in-one installer on GitHub (not published on winget).", "Networking & Security", InstallerKind.GitHub, false, false, "https://github.com/GNS3/gns3-gui"),
-                new PackageEntry("Proton VPN", "Proton.ProtonVPN", "Privacy VPN client; sign-in required after installation.", "Networking & Security", InstallerKind.Winget, false),
-                new PackageEntry("Maltego CE", "Maltego.Maltego", "Open-source intelligence and graph analysis; choose the free Community Edition during first-run setup.", "Networking & Security", InstallerKind.Winget, false),
-                new PackageEntry("Win11Debloat", "Win11Debloat", "Remove Windows bloatware, telemetry, and unwanted apps. (Recommended for advanced users)", "System Utilities", InstallerKind.GitHub, false, false, "https://github.com/raphire/Win11Debloat"),
-                new PackageEntry("Java JDK 21", "EclipseAdoptium.Temurin.21.JDK", "Required by Ghidra; added automatically when needed.", "Reverse Engineering", InstallerKind.Winget, false),
-                new PackageEntry("Ghidra", "Ghidra", "Reverse-engineering framework. Installed from the official NSA GitHub releases (not published on winget).", "Reverse Engineering", InstallerKind.GitHub, false, false, "https://github.com/NationalSecurityAgency/ghidra")
-            });
-
-            dependencies["Docker Desktop"] = new List<string> { "WSL + Ubuntu" };
-            dependencies["Ghidra"] = new List<string> { "Java JDK 21" };
-        }
+        private readonly Catalog catalog;
+        private readonly List<PackageEntry> packages;
+        private readonly ComboBox preset = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 172 };
+        private readonly Button presetButton = new Button { Text = "Use preset", AutoSize = true };
+        private readonly Button saveLogButton = new Button { Text = "Save log", AutoSize = true };
+        private readonly Button toolsButton = new Button { Text = "Open tools", AutoSize = true };
 
         private readonly Dictionary<PackageEntry, CheckBox> selection = new Dictionary<PackageEntry, CheckBox>();
         private readonly Dictionary<PackageEntry, ProgressBar> progressBars = new Dictionary<PackageEntry, ProgressBar>();
@@ -239,8 +84,8 @@ namespace NetSecSetup
         private readonly Dictionary<PackageEntry, FlowLayoutPanel> packageRows = new Dictionary<PackageEntry, FlowLayoutPanel>();
         private readonly Dictionary<string, Label> categoryLabelsByName = new Dictionary<string, Label>();
         private readonly List<Label> categoryLabels = new List<Label>();
-        private readonly Label title = new Label { Text = "NetSec Windows Setup", Font = new Font("Segoe UI Semibold", 20), AutoSize = true, Margin = new Padding(0, 0, 0, 3) };
-        private readonly Label subtitle = new Label { Text = "Select the tools you need, then let Windows install them for you.", AutoSize = true, ForeColor = Color.DimGray };
+        private readonly Label title = new Label { Text = "NetSec Forge", Font = new Font("Segoe UI Semibold", 20), AutoSize = true, Margin = new Padding(0, 0, 0, 3) };
+        private readonly Label subtitle = new Label { Text = "Windows setup  /  1.3.0", AutoSize = true, ForeColor = Color.DimGray };
         private readonly TextBox searchBox = new TextBox { Width = 260, Margin = new Padding(0, 3, 0, 8) };
         private readonly Button installButton = new Button { Text = "Install selected apps", AutoSize = true, Padding = new Padding(14, 7, 14, 7) };
         private readonly Button selectRecommendedButton = new Button { Text = "Select recommended", AutoSize = true, Padding = new Padding(8, 5, 8, 5) };
@@ -258,23 +103,30 @@ namespace NetSecSetup
         private readonly Panel logPanel = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10) };
         private readonly TableLayoutPanel shell = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(26), ColumnCount = 1, RowCount = 6 };
         private readonly PictureBox logoBox = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, Width = 48, Height = 48, Margin = new Padding(0, 0, 12, 0) };
-        private const string AppVersion = "1.2.0"; // keep in sync with the GitHub release tag (e.g. v1.2.0)
+        private const string AppVersion = "1.3.0";
         private const string ProjectRepoUrl = "https://github.com/GLORY-2016/NetSec-Forge";
-        private const int MaxConcurrentInstalls = 2;
         private Color cardBorderColor = Color.FromArgb(51, 65, 85);
         private bool darkMode = true;
         private bool installing;
 
-        public SetupForm()
+        public SetupForm(Catalog source)
         {
-            Text = "NetSec Windows Setup";
+            Text = "NetSec Forge";
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new Size(780, 690);
             Size = new Size(900, 820);
             Font = new Font("Segoe UI", 10);
 
-            LoadPackagesFromJson();
-            LoadCustomPackagesIfPresent();
+            catalog = source;
+            packages = source.Items;
+            FormClosing += delegate(object sender, FormClosingEventArgs e)
+            {
+                if (installing && e.CloseReason == CloseReason.UserClosing)
+                {
+                    e.Cancel = true;
+                    MessageBox.Show("An installation is still running. Wait for the summary before closing NetSec Forge.");
+                }
+            };
 
             var heading = new FlowLayoutPanel
             {
@@ -288,15 +140,9 @@ namespace NetSecSetup
             // Load logo
             try
             {
-                var logoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logo.png");
-                if (File.Exists(logoPath))
-                {
-                    using (var original = Image.FromFile(logoPath))
-                    {
-                        var resized = new Bitmap(original, new Size(48, 48));
-                        logoBox.Image = resized;
-                    }
-                }
+                using (var stream = typeof(SetupForm).Assembly.GetManifestResourceStream("NetSecSetup.logo.png"))
+                using (var original = Image.FromStream(stream))
+                    logoBox.Image = new Bitmap(original, new Size(48, 48));
             }
             catch { }
 
@@ -333,6 +179,29 @@ namespace NetSecSetup
             searchBox.TextChanged += delegate { ApplyFilter(); };
             searchRow.Controls.Add(searchLabel);
             searchRow.Controls.Add(searchBox);
+            preset.Items.AddRange(new object[] { "Fresh PC", "Office & study", "Developer", "Network student" });
+            preset.SelectedIndex = 0;
+            presetButton.Click += delegate { UsePreset(); };
+            toolsButton.Click += delegate
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "NetSecSetup Tools");
+                if (Directory.Exists(dir)) Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true });
+                else MessageBox.Show("Portable tools will appear here after extraction.");
+            };
+            saveLogButton.Click += delegate
+            {
+                using (var d = new SaveFileDialog { Filter = "Text log (*.txt)|*.txt", FileName = "NetSec-Forge-log.txt" })
+                {
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    try { File.WriteAllText(d.FileName, log.Text, Encoding.UTF8); }
+                    catch (Exception ex) { MessageBox.Show(ex.Message, "Could not save the log"); }
+                }
+            };
+            searchRow.WrapContents = true;
+            searchRow.Controls.Add(preset);
+            searchRow.Controls.Add(presetButton);
+            searchRow.Controls.Add(toolsButton);
+            searchRow.Controls.Add(saveLogButton);
 
             BuildPackageList();
             selectionPanel.Controls.Add(selections);
@@ -384,11 +253,8 @@ namespace NetSecSetup
             logPanel.Paint += DrawCardBorder;
 
             ApplyTheme();
-            AppendLog("Ready. Docker Desktop automatically includes WSL, and Ghidra automatically includes Java JDK 21.");
-            if (!string.IsNullOrEmpty(startupNotice))
-            {
-                AppendLog(startupNotice);
-            }
+            AppendLog(packages.Count + " packages from " + catalog.Origin + ". Choose a preset or select individual apps.");
+            AppendLog("Use preset replaces your current selection. Ghidra includes JDK 25. Docker includes WSL + Ubuntu.");
             CheckForUpdatesAsync();
         }
 
@@ -422,6 +288,7 @@ namespace NetSecSetup
                         Text = item.Name + "  —  " + item.Description,
                         Checked = item.SelectedByDefault,
                         AutoSize = true,
+                        MaximumSize = new Size(540, 0),
                         Margin = new Padding(0, 3, 8, 3)
                     };
                     var capturedItem = item;
@@ -430,7 +297,7 @@ namespace NetSecSetup
 
                     var progressBar = new ProgressBar
                     {
-                        Width = 200,
+                        Width = 110,
                         Height = 18,
                         Style = ProgressBarStyle.Marquee,
                         Visible = false,
@@ -448,9 +315,9 @@ namespace NetSecSetup
                     };
                     statusIcons[item] = statusIcon;
 
+                    panel.Controls.Add(statusIcon);
                     panel.Controls.Add(checkBox);
                     panel.Controls.Add(progressBar);
-                    panel.Controls.Add(statusIcon);
                     selections.Controls.Add(panel);
                     packageRows[item] = panel;
                 }
@@ -595,7 +462,8 @@ namespace NetSecSetup
                 var release = serializer.Deserialize<Dictionary<string, object>>(response);
                 var tag = ((string)release["tag_name"] ?? string.Empty).TrimStart('v', 'V');
 
-                if (!string.IsNullOrEmpty(tag) && tag != AppVersion)
+                Version remote;
+                if (Version.TryParse(tag, out remote) && remote > new Version(AppVersion))
                 {
                     var releaseUrl = (string)release["html_url"];
                     updateLink.Text = "Version " + tag + " is available (you have " + AppVersion + ")";
@@ -610,656 +478,102 @@ namespace NetSecSetup
             }
         }
 
-        private List<PackageEntry> GetSelectedPackagesWithDependencies()
+        internal static string[] PresetNames(int index)
         {
-            var names = new HashSet<string>(packages.Where(item => selection[item].Checked).Select(item => item.Name));
-
-            var added = true;
-            while (added)
+            switch (index)
             {
-                added = false;
-                foreach (var kvp in dependencies)
-                {
-                    if (names.Contains(kvp.Key))
-                    {
-                        foreach (var dep in kvp.Value)
-                        {
-                            if (!names.Contains(dep))
-                            {
-                                names.Add(dep);
-                                added = true;
-                            }
-                        }
-                    }
-                }
+                case 0: return new[] { "7-Zip", "Google Chrome", "VLC", "SumatraPDF", "Notepad++", "Visual C++ x64", "Visual C++ x86" };
+                case 1: return new[] { "7-Zip", "Mozilla Firefox", "LibreOffice", "SumatraPDF", "VLC", "Everything" };
+                case 2: return new[] { "7-Zip", "Git", "Python", "Visual Studio Code", "Node.js LTS", ".NET SDK", "Windows Terminal" };
+                default: return new[] { "7-Zip", "Windows Terminal", "Wireshark", "GNS3", "Visual Studio Code", "Python" };
             }
-
-            return packages.Where(item => names.Contains(item.Name)).ToList();
         }
 
-        internal async Task RunSilentInstall(List<string> packageNames)
+        private void UsePreset()
         {
-            var selected = packages.Where(p => packageNames.Contains(p.Name)).ToList();
-            if (selected.Count == 0)
+            var chosen = new HashSet<string>(PresetNames(preset.SelectedIndex), StringComparer.OrdinalIgnoreCase);
+            searchBox.Clear();
+            foreach (var item in packages) selection[item].Checked = chosen.Contains(item.Name);
+            AppendLog("Selected preset: " + preset.Text + ". Review the selection before installing.");
+        }
+
+        private void ShowProgress(PackageEntry item, int percent)
+        {
+            if (InvokeRequired)
             {
-                Console.WriteLine("No matching packages found.");
+                BeginInvoke(new Action<PackageEntry, int>(ShowProgress), item, percent);
                 return;
             }
+            var bar = progressBars[item];
+            bar.Style = percent < 0 ? ProgressBarStyle.Marquee : ProgressBarStyle.Blocks;
+            if (percent >= 0) bar.Value = Math.Min(100, percent);
+        }
 
-            var names = new HashSet<string>(packageNames);
-
-            var added = true;
-            while (added)
+        private void ShowOutcome(PackageEntry item, Outcome? result)
+        {
+            if (InvokeRequired)
             {
-                added = false;
-                foreach (var kvp in dependencies)
-                {
-                    if (names.Contains(kvp.Key))
-                    {
-                        foreach (var dep in kvp.Value)
-                        {
-                            if (!names.Contains(dep))
-                            {
-                                names.Add(dep);
-                                Console.WriteLine("Auto-adding dependency: " + dep);
-                                added = true;
-                            }
-                        }
-                    }
-                }
-            }
-
-            var withDeps = packages.Where(p => names.Contains(p.Name)).ToList();
-
-            if (withDeps.Any(item => item.Kind == InstallerKind.Winget) && !IsWingetAvailable())
-            {
-                Console.WriteLine("ERROR: winget not found. Install App Installer from Microsoft Store first.");
+                BeginInvoke(new Action<PackageEntry, Outcome?>(ShowOutcome), item, result);
                 return;
             }
-
-            if (withDeps.Any(item => item.Kind == InstallerKind.Winget))
+            progressBars[item].Visible = result == null;
+            if (!result.HasValue)
             {
-                Console.WriteLine("Updating winget sources...");
-                await RunProcessAsync("winget.exe", "source update");
+                ShowProgress(item, -1);
+                status.Text = "Working on " + item.Name + "...";
+                SetStatusIcon(item, "...", Color.SteelBlue);
+                return;
             }
-
-            foreach (var item in withDeps)
-            {
-                Console.Write("Installing " + item.Name + "... ");
-                var exitCode = await DispatchInstallAsync(item);
-                Console.WriteLine(IsSuccessExitCode(exitCode) ? "OK" : "FAILED (code " + exitCode + ")");
-            }
-
-            Console.WriteLine("Done. Restart if WSL or Docker Desktop was installed.");
+            Color color = InstallPlan.Ready(result.Value) ? Color.SeaGreen :
+                result == Outcome.Failed ? Color.IndianRed : Color.DarkOrange;
+            SetStatusIcon(item, result.ToString(), color);
         }
 
         private async Task InstallSelectedAsync()
         {
-            if (installing)
+            if (installing) return;
+            var plan = new InstallPlan(catalog, packages.Where(p => selection[p].Checked).Select(p => p.Name));
+            if (plan.Items.Count == 0)
             {
+                MessageBox.Show("Select at least one app first.", "Nothing selected");
                 return;
             }
-
-            var selected = GetSelectedPackagesWithDependencies();
-            if (selected.Count == 0)
-            {
-                MessageBox.Show("Select at least one app first.", "Nothing selected", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            if (MessageBox.Show("The application will install " + selected.Count + " item(s). Continue?", "Confirm installation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
-            {
-                return;
-            }
-
+            string list = String.Join(", ", plan.Items.Select(p => p.Name));
+            if (MessageBox.Show("Install or check these " + plan.Items.Count + " items including prerequisites?\n\n" + list +
+                "\n\nWinGet installations accept the selected packages' agreements. Interactive setups may need your input.",
+                "Review installation", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             installing = true;
             ToggleControls(false);
             log.Clear();
-            foreach (var item in selected)
-            {
-                SetStatusIcon(item, string.Empty, Color.Gray);
-            }
+            searchBox.Clear();
+            foreach (var item in packages) SetStatusIcon(item, "", Color.Gray);
             try
             {
-                var automaticDependencies = selected.Where(item => !selection[item].Checked).ToList();
-                if (automaticDependencies.Count > 0)
+                var engine = new Installer(AppendLog, ShowProgress, true);
+                await Task.Run(() => plan.Run(engine.Install, AppendLog, ShowOutcome));
+                if (plan.CanRetry && MessageBox.Show(plan.Summary() +
+                    "\n\nRetry failed and unverified items, then recheck blocked dependents?",
+                    "Review results", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                 {
-                    AppendLog("Automatic dependencies: " + string.Join(", ", automaticDependencies.Select(item => item.Name)) + ".");
+                    AppendLog("Retrying unresolved items...");
+                    await Task.Run(() => plan.Run(engine.Install, AppendLog, ShowOutcome));
                 }
-
-                if (selected.Any(item => item.Kind == InstallerKind.Winget) && !IsWingetAvailable())
-                {
-                    const string message = "Windows Package Manager (winget) is missing. Open App Installer in Microsoft Store, install it, then start this application again.";
-                    AppendLog(message);
-                    if (MessageBox.Show(message, "App Installer required", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
-                    {
-                        Process.Start(new ProcessStartInfo("ms-windows-store://pdp/?ProductId=9NBLGGH4NNS1") { UseShellExecute = true });
-                    }
-                    return;
-                }
-
-                if (selected.Any(item => item.Kind == InstallerKind.Winget))
-                {
-                    status.Text = "Updating winget sources...";
-                    AppendLog("Updating winget sources...");
-                    await RunProcessAsync("winget.exe", "source update");
-                }
-
-                var failedPackages = new List<PackageEntry>();
-
-                // Java/WSL install first (things may depend on them being in place),
-                // then everything else runs concurrently. Concurrency is capped at
-                // MaxConcurrentInstalls because Windows Installer only ever runs one
-                // MSI-based setup at a time system-wide (the global _MSIExecute lock) —
-                // going higher just means installs queue up behind each other anyway,
-                // and it makes the log harder to follow for no real speed gain.
-                var dependencyNames = new HashSet<string>(dependencies.Values.SelectMany(names => names));
-                var dependencyBatch = selected.Where(item => dependencyNames.Contains(item.Name)).ToList();
-                var restBatch = selected.Where(item => !dependencyNames.Contains(item.Name)).ToList();
-
-                status.Text = "Installing " + selected.Count + " item(s)...";
-                if (dependencyBatch.Count > 0)
-                {
-                    failedPackages.AddRange(await RunBatchAsync(dependencyBatch, false));
-                }
-                failedPackages.AddRange(await RunBatchAsync(restBatch, false));
-
-                if (failedPackages.Count > 0)
-                {
-                    var retry = MessageBox.Show(
-                        failedPackages.Count + " package(s) failed. Retry failed installations?",
-                        "Installation complete with errors",
-                        MessageBoxButtons.YesNo,
-                        MessageBoxIcon.Question);
-
-                    if (retry == DialogResult.Yes)
-                    {
-                        status.Text = "Retrying " + failedPackages.Count + " item(s)...";
-                        await RunBatchAsync(failedPackages, true);
-                    }
-                }
-
-                status.Text = "Finished. Restart Windows if WSL or Docker Desktop was selected.";
-                AppendLog("Finished. Restart Windows if WSL or Docker Desktop was selected.");
+                status.Text = plan.Summary();
+                AppendLog(status.Text);
+                if (plan.Results.Values.Contains(Outcome.Restart))
+                    AppendLog("Restart Windows, then run the same selection again.");
+                if (plan.Results.Values.Contains(Outcome.Manual))
+                    AppendLog("Manual = files prepared for review only. Use Open tools to find them.");
             }
-            catch (Exception exception)
+            catch (Exception ex)
             {
                 status.Text = "Installation stopped unexpectedly.";
-                AppendLog("Error: " + exception.Message);
-                MessageBox.Show("The setup encountered an error. See the installation log for details.", "Setup error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                AppendLog("Error: " + ex.Message);
             }
             finally
             {
                 installing = false;
                 ToggleControls(true);
-            }
-        }
-
-        // Installs a batch of independent items with up to MaxConcurrentInstalls
-        // running at once, and returns whichever ones didn't succeed.
-        private async Task<List<PackageEntry>> RunBatchAsync(List<PackageEntry> items, bool isRetry)
-        {
-            var failed = new List<PackageEntry>();
-            if (items.Count == 0)
-            {
-                return failed;
-            }
-
-            using (var gate = new SemaphoreSlim(MaxConcurrentInstalls))
-            {
-                var tasks = items.Select(async item =>
-                {
-                    await gate.WaitAsync();
-                    try
-                    {
-                        var exitCode = await InstallItemWithUiAsync(item, isRetry);
-                        if (!IsSuccessExitCode(exitCode))
-                        {
-                            lock (failed)
-                            {
-                                failed.Add(item);
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        gate.Release();
-                    }
-                }).ToList();
-
-                await Task.WhenAll(tasks);
-            }
-
-            return failed;
-        }
-
-        private async Task<int> InstallItemWithUiAsync(PackageEntry item, bool isRetry)
-        {
-            AppendLog((isRetry ? "Retrying " : "Installing ") + item.Name + "...");
-            SetStatusIcon(item, "…", Color.Gray);
-
-            ProgressBar pb;
-            if (progressBars.TryGetValue(item, out pb))
-            {
-                pb.Visible = true;
-                pb.Style = ProgressBarStyle.Marquee;
-            }
-
-            var exitCode = await DispatchInstallAsync(item);
-            var success = IsSuccessExitCode(exitCode);
-
-            if (success && item.Kind == InstallerKind.Winget)
-            {
-                var confirmed = await VerifyWingetInstalledAsync(item);
-                if (!confirmed)
-                {
-                    AppendLog("⚠ " + item.Name + " reported success, but couldn't be confirmed via winget list.");
-                }
-            }
-
-            if (progressBars.TryGetValue(item, out pb))
-            {
-                pb.Visible = false;
-                pb.Style = ProgressBarStyle.Blocks;
-                pb.Value = success ? 100 : 0;
-            }
-
-            SetStatusIcon(item, success ? "✓" : "✗", success ? Color.FromArgb(34, 197, 94) : Color.FromArgb(239, 68, 68));
-
-            if (success)
-            {
-                AppendLog("✓ " + item.Name + (isRetry ? " completed on retry." : " completed."));
-            }
-            else
-            {
-                AppendLog("✗ " + item.Name + (isRetry ? " failed again with code " : " ended with code ") + exitCode + ".");
-            }
-
-            return exitCode;
-        }
-
-        private async Task<bool> VerifyWingetInstalledAsync(PackageEntry item)
-        {
-            try
-            {
-                var arguments = item.UseNameLookup
-                    ? "list --name \"" + item.Id + "\" --source winget"
-                    : "list --id " + item.Id + " --exact --source winget";
-
-                var info = new ProcessStartInfo("winget.exe", arguments)
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    StandardOutputEncoding = Encoding.UTF8
-                };
-
-                using (var process = new Process { StartInfo = info })
-                {
-                    process.Start();
-                    var output = await process.StandardOutput.ReadToEndAsync();
-                    await Task.Factory.StartNew(process.WaitForExit);
-                    return process.ExitCode == 0 && output.IndexOf(item.Id, StringComparison.OrdinalIgnoreCase) >= 0;
-                }
-            }
-            catch
-            {
-                // If winget list itself misbehaves, don't let that turn a real
-                // success into a reported failure — fail open on the check itself.
-                return true;
-            }
-        }
-
-        private async Task<int> DispatchInstallAsync(PackageEntry item)
-        {
-            if (item.Kind == InstallerKind.Wsl)
-            {
-                return await RunProcessAsync("wsl.exe", "--install -d Ubuntu");
-            }
-            if (item.Kind == InstallerKind.GitHub)
-            {
-                return await InstallFromGitHubAsync(item);
-            }
-            if (item.Kind == InstallerKind.DirectUrl)
-            {
-                return await InstallFromDirectUrlAsync(item);
-            }
-            return await RunProcessAsync("winget.exe", BuildWingetArguments(item));
-        }
-
-        private static string BuildWingetArguments(PackageEntry item)
-        {
-            var target = item.UseNameLookup
-                ? "--name \"" + item.Id + "\""
-                : "--id " + item.Id;
-            return "install " + target + " --exact --source winget --silent --accept-package-agreements --accept-source-agreements";
-        }
-
-        private static bool IsSuccessExitCode(int code)
-        {
-            // 3010 = ERROR_SUCCESS_REBOOT_REQUIRED. Several MSI/EXE installers in this
-            // catalog (Docker Desktop, Visual Studio, .NET SDK) legitimately return this
-            // instead of 0 when they need a reboot to finish — treating it as a failure
-            // was flagging perfectly successful installs as broken.
-            return code == 0 || code == 3010;
-        }
-
-        private static bool IsWingetAvailable()
-        {
-            var localPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "winget.exe");
-            return File.Exists(localPath) || FindOnPath("winget.exe") != null;
-        }
-
-        private static string FindOnPath(string executable)
-        {
-            var pathEntries = (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-                .Split(new[] { Path.PathSeparator }, StringSplitOptions.RemoveEmptyEntries);
-            foreach (var path in pathEntries)
-            {
-                var candidate = Path.Combine(path.Trim(), executable);
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-            return null;
-        }
-
-        private async Task<int> RunProcessAsync(string executable, string arguments)
-        {
-            var info = new ProcessStartInfo(executable, arguments)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
-            };
-
-            using (var process = new Process { StartInfo = info })
-            {
-                process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs eventArgs)
-                {
-                    if (!string.IsNullOrWhiteSpace(eventArgs.Data))
-                    {
-                        AppendLog(eventArgs.Data);
-                    }
-                };
-                process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs eventArgs)
-                {
-                    if (!string.IsNullOrWhiteSpace(eventArgs.Data))
-                    {
-                        AppendLog(eventArgs.Data);
-                    }
-                };
-                process.Start();
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-                await Task.Factory.StartNew(process.WaitForExit);
-                return process.ExitCode;
-            }
-        }
-
-        private async Task<int> InstallFromGitHubAsync(PackageEntry item)
-        {
-            if (string.IsNullOrEmpty(item.GitHubUrl))
-            {
-                AppendLog("No GitHub URL specified for " + item.Name);
-                return -1;
-            }
-
-            try
-            {
-                // Enable TLS 1.2 for GitHub API (required for HTTPS)
-                System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
-
-                AppendLog("Fetching latest release from GitHub...");
-
-                string response;
-                using (var client = new WebClient())
-                {
-                    client.Headers.Add("User-Agent", "NetSecSetup");
-                    var apiUrl = item.GitHubUrl.Replace("https://github.com/", "https://api.github.com/repos/") + "/releases/latest";
-                    response = client.DownloadString(apiUrl);
-                }
-
-                var serializer = new System.Web.Script.Serialization.JavaScriptSerializer();
-                var release = serializer.Deserialize<Dictionary<string, object>>(response);
-
-                // Some GitHub-hosted tools (e.g. Win11Debloat) don't publish a compiled
-                // .exe/.msi/.zip installer — they publish the raw PowerShell script itself
-                // as the release asset. Recognize those too instead of failing outright.
-                var assets = (ArrayList)release["assets"];
-                string downloadUrl = null;
-                string assetName = null;
-                foreach (var extension in new[] { ".exe", ".msi", ".zip", ".ps1" })
-                {
-                    foreach (var assetObj in assets)
-                    {
-                        var asset = (Dictionary<string, object>)assetObj;
-                        var name = (string)asset["name"];
-                        if (name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
-                        {
-                            downloadUrl = (string)asset["browser_download_url"];
-                            assetName = name;
-                            break;
-                        }
-                    }
-                    if (downloadUrl != null)
-                    {
-                        break;
-                    }
-                }
-
-                if (string.IsNullOrEmpty(downloadUrl))
-                {
-                    AppendLog("No suitable installer asset found for " + item.Name);
-                    return -1;
-                }
-
-                // If the maintainers publish a sibling checksum file for this asset
-                // (a common convention: "<file>.sha256" / "<file>.sha256sum"), verify
-                // the download against it before running anything. Not every project
-                // publishes one — when they don't, we say so rather than pretending.
-                string expectedHash = null;
-                foreach (var suffix in new[] { ".sha256", ".sha256sum", ".sha256.txt" })
-                {
-                    foreach (var assetObj in assets)
-                    {
-                        var asset = (Dictionary<string, object>)assetObj;
-                        var name = (string)asset["name"];
-                        if (!name.Equals(assetName + suffix, StringComparison.OrdinalIgnoreCase))
-                        {
-                            continue;
-                        }
-
-                        using (var hashClient = new WebClient())
-                        {
-                            hashClient.Headers.Add("User-Agent", "NetSecSetup");
-                            var hashText = hashClient.DownloadString((string)asset["browser_download_url"]);
-                            var match = System.Text.RegularExpressions.Regex.Match(hashText, "[0-9a-fA-F]{64}");
-                            if (match.Success)
-                            {
-                                expectedHash = match.Value;
-                            }
-                        }
-                        break;
-                    }
-                    if (expectedHash != null)
-                    {
-                        break;
-                    }
-                }
-
-                AppendLog("Downloading " + item.Name + "...");
-                var extensionUsed = Path.GetExtension(assetName);
-                var tempPath = Path.Combine(Path.GetTempPath(), "NetSecSetup_" + item.Name.Replace(" ", "_") + extensionUsed);
-
-                using (var client = new WebClient())
-                {
-                    client.Headers.Add("User-Agent", "NetSecSetup");
-                    client.DownloadFile(downloadUrl, tempPath);
-                }
-
-                if (expectedHash != null)
-                {
-                    var actualHash = ComputeSha256(tempPath);
-                    if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
-                    {
-                        AppendLog("✗ " + item.Name + " download does not match its published checksum — aborting for safety.");
-                        return -1;
-                    }
-                    AppendLog("Checksum verified for " + item.Name + ".");
-                }
-                else
-                {
-                    AppendLog(item.Name + " does not publish a checksum file for this release; skipping verification.");
-                }
-
-                AppendLog("Installing " + item.Name + "...");
-
-                if (extensionUsed.Equals(".ps1", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Scripts like Win11Debloat present their own interactive menu and
-                    // request their own elevation, so launch them in a visible window
-                    // rather than trying to run them silently like a binary installer.
-                    var scriptArguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + tempPath + "\"";
-                    return await RunInteractiveProcessAsync("powershell.exe", scriptArguments);
-                }
-
-                if (extensionUsed.Equals(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Unlike Win11Debloat's disposable script, tools like Ghidra ship as a
-                    // portable application archive with no real installer — extract them
-                    // somewhere permanent (Program Files) instead of Temp, or the "install"
-                    // vanishes on the next reboot/cleanup and the user can never find it again.
-                    var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-                    var extractPath = Path.Combine(programFiles, "NetSecSetup Tools", item.Name.Replace(" ", "_"));
-                    if (Directory.Exists(extractPath))
-                    {
-                        Directory.Delete(extractPath, true);
-                    }
-                    Directory.CreateDirectory(Path.GetDirectoryName(extractPath));
-                    ZipFile.ExtractToDirectory(tempPath, extractPath);
-
-                    // Archives sometimes wrap everything in a single top-level folder
-                    // (e.g. ghidra_11.2_PUBLIC/...); look for the launcher wherever it is.
-                    // "*Run.bat" catches both a plain "Run.bat" and Ghidra's "ghidraRun.bat".
-                    var runBat = Directory.GetFiles(extractPath, "*Run.bat", SearchOption.AllDirectories).FirstOrDefault();
-                    if (runBat != null)
-                    {
-                        var launchResult = await RunInteractiveProcessAsync(runBat, string.Empty);
-                        AppendLog(item.Name + " was installed to " + extractPath + ". Run \"" + Path.GetFileName(runBat) + "\" there to launch it again later.");
-                        return launchResult;
-                    }
-
-                    var ps1 = Directory.GetFiles(extractPath, "*.ps1", SearchOption.AllDirectories).FirstOrDefault();
-                    if (ps1 != null)
-                    {
-                        var scriptArguments = "-NoProfile -ExecutionPolicy Bypass -File \"" + ps1 + "\"";
-                        return await RunInteractiveProcessAsync("powershell.exe", scriptArguments);
-                    }
-
-                    AppendLog(item.Name + " was extracted to " + extractPath + ", but no runnable script (Run.bat/*.ps1) was found inside.");
-                    return 0;
-                }
-
-                return await RunProcessAsync(tempPath, "/S");
-            }
-            catch (Exception ex)
-            {
-                AppendLog("GitHub install failed for " + item.Name + ": " + ex.Message);
-                return -1;
-            }
-        }
-
-        private static string ComputeSha256(string filePath)
-        {
-            using (var sha256 = System.Security.Cryptography.SHA256.Create())
-            using (var stream = File.OpenRead(filePath))
-            {
-                var hash = sha256.ComputeHash(stream);
-                var builder = new StringBuilder();
-                foreach (var b in hash)
-                {
-                    builder.Append(b.ToString("x2"));
-                }
-                return builder.ToString();
-            }
-        }
-
-        private async Task<int> InstallFromDirectUrlAsync(PackageEntry item)
-        {
-            if (string.IsNullOrEmpty(item.DirectUrl))
-            {
-                AppendLog("No direct download URL specified for " + item.Name);
-                return -1;
-            }
-
-            try
-            {
-                System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
-
-                AppendLog("Downloading " + item.Name + " from its official source...");
-                var extensionUsed = Path.GetExtension(item.DirectUrl);
-                if (string.IsNullOrEmpty(extensionUsed))
-                {
-                    extensionUsed = ".exe";
-                }
-                var tempPath = Path.Combine(Path.GetTempPath(), "NetSecSetup_" + item.Name.Replace(" ", "_") + extensionUsed);
-
-                using (var client = new WebClient())
-                {
-                    client.Headers.Add("User-Agent", "NetSecSetup");
-                    client.DownloadFile(item.DirectUrl, tempPath);
-                }
-
-                // Google doesn't publish a fetchable checksum for this file, so there's
-                // nothing to verify it against — but logging the hash still gives an
-                // audit trail if you ever need to compare it against a known-good copy.
-                AppendLog(item.Name + " SHA256: " + ComputeSha256(tempPath));
-
-                AppendLog("Installing " + item.Name + "...");
-
-                if (extensionUsed.Equals(".msi", StringComparison.OrdinalIgnoreCase))
-                {
-                    return await RunProcessAsync("msiexec.exe", "/i \"" + tempPath + "\" /qn /norestart");
-                }
-
-                return await RunProcessAsync(tempPath, "/S");
-            }
-            catch (Exception ex)
-            {
-                AppendLog("Direct download install failed for " + item.Name + ": " + ex.Message);
-                return -1;
-            }
-        }
-
-        private async Task<int> RunInteractiveProcessAsync(string executable, string arguments)
-        {
-            // NetSecSetup itself already requires "requireAdministrator" (see app.manifest),
-            // so a direct child process inherits that elevated token — no extra "runas"
-            // verb needed here, which would otherwise risk a redundant UAC prompt.
-            var info = new ProcessStartInfo(executable, arguments)
-            {
-                UseShellExecute = true
-            };
-
-            using (var process = new Process { StartInfo = info })
-            {
-                try
-                {
-                    process.Start();
-                }
-                catch (System.ComponentModel.Win32Exception ex)
-                {
-                    AppendLog("Failed to launch " + executable + ": " + ex.Message);
-                    return -1;
-                }
-
-                await Task.Factory.StartNew(process.WaitForExit);
-                return process.ExitCode;
             }
         }
 
@@ -1270,6 +584,8 @@ namespace NetSecSetup
             selectAllButton.Enabled = enabled;
             deselectAllButton.Enabled = enabled;
             themeButton.Enabled = enabled;
+            preset.Enabled = presetButton.Enabled = toolsButton.Enabled = enabled;
+            saveProfileButton.Enabled = loadProfileButton.Enabled = enabled;
             foreach (var checkBox in selection.Values)
             {
                 checkBox.Enabled = enabled;
@@ -1330,6 +646,11 @@ namespace NetSecSetup
             StyleButton(saveProfileButton, subtleButton, primaryText);
             StyleButton(loadProfileButton, subtleButton, primaryText);
             StyleButton(themeButton, subtleButton, primaryText);
+            StyleButton(presetButton, subtleButton, primaryText);
+            StyleButton(toolsButton, subtleButton, primaryText);
+            StyleButton(saveLogButton, subtleButton, primaryText);
+            preset.BackColor = surface;
+            preset.ForeColor = primaryText;
             themeButton.Text = darkMode ? "Light mode" : "Dark mode";
 
             logPanel.BackColor = log.BackColor;
