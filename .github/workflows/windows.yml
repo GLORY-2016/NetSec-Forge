@@ -1,0 +1,45 @@
+name: Windows installer checks
+on:
+  push:
+    branches: [main, fix/installer-reliability]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build with the Windows .NET Framework compiler
+        shell: cmd
+        run: |
+          if exist publish\NetSecSetup.exe del publish\NetSecSetup.exe
+          call Build-PortableExe.cmd
+          if errorlevel 1 exit /b 1
+          if not exist publish\NetSecSetup.exe exit /b 1
+      - name: Check the build and catalog
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path publish/NetSecSetup.exe).Path
+          [Reflection.AssemblyName]::GetAssemblyName($exe).FullName
+          if ((Get-FileHash src/NetSecSetupClassic/packages.json).Hash -ne (Get-FileHash publish/packages.json).Hash) {
+            throw 'Published catalog differs from source.'
+          }
+          (Get-FileHash $exe).Hash
+      - name: Run offline regression tests
+        if: hashFiles('tests/Run.cmd') != ''
+        shell: cmd
+        run: call tests\Run.cmd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NetSec-Forge-Windows-x64
+          path: |
+            publish/NetSecSetup.exe
+            publish/packages.json
+            publish/logo.png
+          if-no-files-found: error
+          retention-days: 14
