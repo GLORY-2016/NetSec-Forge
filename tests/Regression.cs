@@ -83,6 +83,11 @@ namespace NetSecSetup
         static void PublishedArchive(Catalog catalog, string root)
         {
             System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+            string chrome = Path.Combine(root, "chrome.msi");
+            Downloads.Fetch(catalog.Find("Google Chrome").DirectUrl, chrome, 0, null, n => {}, Console.WriteLine);
+            var engine = new Installer(Console.WriteLine, (p, n) => {}, false);
+            Check(engine.HasSignature(chrome, true), "Chrome MSI is signed by Google and trusted by Windows");
+            File.Delete(chrome);
             string jdk = Environment.GetEnvironmentVariable("JAVA_HOME_25_X64") ?? Portable.LocateJdk();
             Check(Portable.IsJdk25(jdk), "hosted Windows 64-bit JDK 25 recognized");
             string hash;
@@ -118,6 +123,10 @@ namespace NetSecSetup
                 var preset = children.OfType<ComboBox>().Single();
                 var apply = children.OfType<Button>().Single(b => b.Text == "Use preset");
                 Check(form.Text == "NetSec Forge" && rows.Count == c.Items.Count && preset.Items.Count == 4, "Windows form shows full catalog");
+                var install = children.OfType<Button>().Single(b => b.Text.StartsWith("Install selected apps"));
+                Check(install.Enabled && install.Text.EndsWith("(7)") && rows.Count(r => r.Checked) == 7, "Fresh PC defaults and count");
+                children.OfType<Button>().Single(b => b.Text == "Deselect all").PerformClick();
+                Check(!install.Enabled && rows.All(r => !r.Checked), "cannot submit empty selection");
                 for (int i = 0; i < 4; i++)
                 {
                     preset.SelectedIndex = i;

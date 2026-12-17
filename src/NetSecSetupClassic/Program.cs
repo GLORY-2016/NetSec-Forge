@@ -256,6 +256,8 @@ namespace NetSecSetup
             ApplyTheme();
             AppendLog(packages.Count + " packages from " + catalog.Origin + ". Choose a preset or select individual apps.");
             AppendLog("Use preset replaces your current selection. Ghidra includes JDK 25. Docker includes WSL + Ubuntu.");
+            if (PresetNames(0).All(name => catalog.Find(name) != null)) UsePreset();
+            UpdateCount();
             if (checkUpdates) CheckForUpdatesAsync();
         }
 
@@ -293,7 +295,7 @@ namespace NetSecSetup
                         Margin = new Padding(0, 3, 8, 3)
                     };
                     var capturedItem = item;
-                    checkBox.CheckedChanged += delegate { EnforceCompressionChoice(capturedItem, checkBox); };
+                    checkBox.CheckedChanged += delegate { EnforceCompressionChoice(capturedItem, checkBox); UpdateCount(); };
                     selection[item] = checkBox;
 
                     var progressBar = new ProgressBar
@@ -359,6 +361,13 @@ namespace NetSecSetup
             }
         }
 
+        private void UpdateCount()
+        {
+            int count = selection.Values.Count(c => c.Checked);
+            installButton.Text = "Install selected apps (" + count + ")";
+            installButton.Enabled = !installing && count > 0;
+        }
+
         private void SelectRecommended()
         {
             foreach (var item in packages)
@@ -407,9 +416,13 @@ namespace NetSecSetup
                     return;
                 }
 
-                var serializer = new JavaScriptSerializer();
-                File.WriteAllText(dialog.FileName, serializer.Serialize(chosen));
-                AppendLog("Saved profile with " + chosen.Count + " app(s) to " + dialog.FileName);
+                try
+                {
+                    var serializer = new JavaScriptSerializer();
+                    File.WriteAllText(dialog.FileName, serializer.Serialize(chosen));
+                    AppendLog("Saved profile with " + chosen.Count + " app(s) to " + dialog.FileName);
+                }
+                catch (Exception ex) { MessageBox.Show(ex.Message, "Could not save profile"); }
             }
         }
 
@@ -426,7 +439,10 @@ namespace NetSecSetup
                 {
                     var serializer = new JavaScriptSerializer();
                     var names = serializer.Deserialize<List<string>>(File.ReadAllText(dialog.FileName));
-                    var nameSet = new HashSet<string>(names);
+                    if (names == null || names.Count == 0) throw new InvalidDataException("This profile is empty.");
+                    var nameSet = new HashSet<string>(names.Select(n => catalog.Find(n)).Where(p => p != null).Select(p => p.Name));
+                    if (nameSet.Count == 0) throw new InvalidDataException("No packages in this profile matched the current catalog.");
+                    searchBox.Clear();
                     var matched = 0;
                     foreach (var item in packages)
                     {
@@ -539,6 +555,23 @@ namespace NetSecSetup
                 MessageBox.Show("Select at least one app first.", "Nothing selected");
                 return;
             }
+            if (plan.Items.Any(p => p.Kind == InstallerKind.Winget) && !File.Exists(Installer.WingetPath()))
+            {
+                var choice = MessageBox.Show(this,
+                    "Some selected apps need WinGet. On a new PC, allow Windows to finish registering App Installer. " +
+                    "You can also update it in the Microsoft Store and check the WinGet app execution alias.\n\n" +
+                    "Open Microsoft's App Installer page and pause setup?\n" +
+                    "Choose No to continue. Packages that need WinGet may fail.",
+                    "WinGet is not ready", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+                if (choice == DialogResult.Yes)
+                {
+                    const string url = "https://apps.microsoft.com/detail/9nblggh4nns1";
+                    AppendLog("Update App Installer, then select Install again. " + url);
+                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+                    catch (Exception ex) { AppendLog(ex.Message); }
+                }
+                if (choice != DialogResult.No) return;
+            }
             string list = String.Join(", ", plan.Items.Select(p => p.Name));
             if (MessageBox.Show("Install or check these " + plan.Items.Count + " items including prerequisites?\n\n" + list +
                 "\n\nWinGet installations accept the selected packages' agreements. Interactive setups may need your input.",
@@ -580,7 +613,7 @@ namespace NetSecSetup
 
         private void ToggleControls(bool enabled)
         {
-            installButton.Enabled = enabled;
+            UpdateCount();
             selectRecommendedButton.Enabled = enabled;
             selectAllButton.Enabled = enabled;
             deselectAllButton.Enabled = enabled;
@@ -640,7 +673,7 @@ namespace NetSecSetup
                 pb.ForeColor = accent;
             }
 
-            StyleButton(installButton, accent, Color.White);
+            StyleButton(installButton, accent, darkMode ? background : Color.White);
             StyleButton(selectRecommendedButton, subtleButton, primaryText);
             StyleButton(selectAllButton, subtleButton, primaryText);
             StyleButton(deselectAllButton, subtleButton, primaryText);

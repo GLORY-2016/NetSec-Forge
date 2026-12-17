@@ -113,7 +113,7 @@ namespace NetSecSetup
             }
         }
 
-        private static string WingetPath()
+        internal static string WingetPath()
         {
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Microsoft", "WindowsApps", "winget.exe");
@@ -153,7 +153,7 @@ namespace NetSecSetup
             return state;
         }
 
-        private bool HasSignature(string path, bool google)
+        internal bool HasSignature(string path, bool google)
         {
             // Only the signature is inspected. Never evaluate content from the downloaded file.
             var ps = Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe");
