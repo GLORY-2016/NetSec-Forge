@@ -6,10 +6,11 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Web.Script.Serialization;
+using System.Windows.Forms;
 
 namespace NetSecSetup
 {
-    // All operations are local. The tests never run a real installer or contact a service.
+    // Offline by default. The opt-in package test fetches a release without running it.
     internal static class Regression
     {
         static int checks;
@@ -29,6 +30,7 @@ namespace NetSecSetup
             Check(rejected, name);
         }
 
+        [STAThread]
         static int Main(string[] args)
         {
             string root = Path.Combine(Path.GetTempPath(), "Forge Test " + Guid.NewGuid().ToString("N"));
@@ -60,13 +62,17 @@ namespace NetSecSetup
                 Reject(() => Catalog.Load(root), "missing dependency rejected");
                 File.Delete(custom);
 
+                Interface(c);
                 Plans(c);
                 Engine(c);
                 Transfer(root);
                 Archives(root);
-                if (Environment.GetEnvironmentVariable("FORGE_PACKAGE_CHECK") == "1")
-                    PublishedArchive(c, root);
                 Console.WriteLine("ALL " + checks + " OFFLINE CHECKS PASSED");
+                if (Environment.GetEnvironmentVariable("FORGE_PACKAGE_CHECK") == "1")
+                {
+                    PublishedArchive(c, root);
+                    Console.WriteLine("ALL " + checks + " CHECKS PASSED INCLUDING PUBLISHER ARCHIVE");
+                }
                 return 0;
             }
             catch (Exception error) { Console.Error.WriteLine(error); return 1; }
@@ -89,6 +95,44 @@ namespace NetSecSetup
             Check(new FileInfo(archive).Length == 569712708, "verified full publisher download");
             string launcher = Portable.Extract(archive, Path.Combine(root, "Ghidra"), true, jdk, Console.WriteLine);
             Check(File.Exists(launcher), "verified real package layout and generated starter without running it");
+        }
+
+        static IEnumerable<Control> Children(Control parent)
+        {
+            foreach (Control control in parent.Controls)
+            {
+                yield return control;
+                foreach (var child in Children(control)) yield return child;
+            }
+        }
+
+        static void Interface(Catalog c)
+        {
+            Application.EnableVisualStyles();
+            using (var form = new SetupForm(c, false))
+            {
+                form.Show();
+                Application.DoEvents();
+                var children = Children(form).ToList();
+                var rows = children.OfType<CheckBox>().ToList();
+                var preset = children.OfType<ComboBox>().Single();
+                var apply = children.OfType<Button>().Single(b => b.Text == "Use preset");
+                Check(form.Text == "NetSec Forge" && rows.Count == c.Items.Count && preset.Items.Count == 4, "Windows form shows full catalog");
+                for (int i = 0; i < 4; i++)
+                {
+                    preset.SelectedIndex = i;
+                    apply.PerformClick();
+                    var names = SetupForm.PresetNames(i);
+                    Check(rows.Count(r => r.Checked) == names.Length &&
+                        names.All(n => rows.Any(r => r.Checked && r.Text.StartsWith(n + "  "))), "preset button selects exact profile " + i);
+                }
+                var search = children.OfType<TextBox>().Single();
+                search.Text = "SumatraPDF";
+                Check(rows.Count(r => r.Visible) == 1 && rows.Single(r => r.Visible).Text.StartsWith("SumatraPDF"), "search filters rows");
+                search.Clear();
+                Check(rows.All(r => r.Visible), "clear restores catalog");
+                form.Close();
+            }
         }
 
         static void Plans(Catalog c)
@@ -189,7 +233,11 @@ namespace NetSecSetup
             File.WriteAllText(Path.Combine(fixture,"support","launch.bat"),"fixture");
             File.WriteAllText(Path.Combine(fixture,"Ghidra","application.properties"),"application.java.min=25\napplication.java.max=\n");
             ZipFile.CreateFromDirectory(fixture, zip, CompressionLevel.Fastest, true);
+            string deep = String.Join("/", Enumerable.Repeat("long-component", 20)) + "/file.txt";
+            using (var z = ZipFile.Open(zip, ZipArchiveMode.Update))
+            using (var writer = new StreamWriter(z.CreateEntry(deep).Open())) writer.Write("fixture");
             string launcher = Portable.Extract(zip, target, true, jdk, Console.WriteLine);
+            Check(File.ReadAllText(Path.Combine(target, deep)) == "fixture", "extract and open paths longer than 260 characters");
             Check(File.ReadAllText(launcher).Contains("JAVA_HOME=" + jdk) && File.ReadAllText(launcher).Contains("input\\ghidraRun.bat"), "local launcher points at the exact nested entry point");
             Check(Directory.GetDirectories(root, "installed.previous-*").Length == 1, "previous version retained");
             File.WriteAllText(release,"JAVA_VERSION=\"21.0.2\"\nOS_ARCH=\"x86_64\"");

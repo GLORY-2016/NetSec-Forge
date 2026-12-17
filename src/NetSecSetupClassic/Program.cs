@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Web.Script.Serialization;
 
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 [assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
 [assembly: System.Reflection.AssemblyProduct("NetSec Forge")]
 
@@ -109,7 +110,7 @@ namespace NetSecSetup
         private bool darkMode = true;
         private bool installing;
 
-        public SetupForm(Catalog source)
+        public SetupForm(Catalog source, bool checkUpdates = true)
         {
             Text = "NetSec Forge";
             StartPosition = FormStartPosition.CenterScreen;
@@ -255,7 +256,7 @@ namespace NetSecSetup
             ApplyTheme();
             AppendLog(packages.Count + " packages from " + catalog.Origin + ". Choose a preset or select individual apps.");
             AppendLog("Use preset replaces your current selection. Ghidra includes JDK 25. Docker includes WSL + Ubuntu.");
-            CheckForUpdatesAsync();
+            if (checkUpdates) CheckForUpdatesAsync();
         }
 
         private void BuildPackageList()
