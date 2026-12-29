@@ -11,8 +11,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
       - name: Publish standalone Windows x64
@@ -33,7 +33,7 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging/Forge.iss
           if ($LASTEXITCODE) { exit 1 }
           Get-FileHash dist/*.exe | Format-List | Out-File dist/SHA256.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: NetSec-Forge-Windows-x64
           path: |
@@ -49,8 +49,8 @@ jobs:
           $proc=Start-Process ./dist/NetSecForge.exe -WindowStyle Hidden -ArgumentList '--test --online' -PassThru -Wait
           if ($proc.ExitCode) { Get-Content test-error.txt; exit 1 }
           Get-Content checks/passed.txt
-          Get-Content checks/audit.tsv | Where-Object { $_ -match 'REVIEW' }
-      - uses: actions/upload-artifact@v4
+          Get-Content checks/audit.tsv
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: Forge-validation

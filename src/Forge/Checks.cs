@@ -78,7 +78,19 @@ public static class Checks
             Check(inventory.Count>0,"Live WinGet inventory");
             var list=await real.Invoke(default,"search","--query","");
             var found=Winget.ParseTable(list.Output,true).ToDictionary(r=>r.Id,StringComparer.OrdinalIgnoreCase);
-            var report=Data.Catalog.Where(p=>!p.Manual).Select(p=>p.Id+"\t"+(found.GetValueOrDefault(p.Id)?.Version??"REVIEW"));
+            var report=new List<string>();
+            foreach(var p in Data.Catalog.Where(p=>!p.Manual)){
+                var match=found.GetValueOrDefault(p.Id);
+                if(match==null){
+                    var exact=await real.Invoke(default,"search","--id",p.Id,"--exact");
+                    match=Winget.ParseTable(exact.Output,true).FirstOrDefault(x=>x.Id==p.Id);
+                    if(match==null && exact.Ok){
+                        var meta=await real.Inspect(p,default);
+                        if(meta.Version!="")match=new(p.Id,p.Name,meta.Version,"");
+                    }
+                }
+                report.Add(p.Id+"\t"+(match?.Version??"REVIEW"));
+            }
             File.WriteAllLines(Path.Combine(folder,"audit.tsv"),report);
         }
         return string.Join(Environment.NewLine,results);
