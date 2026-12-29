@@ -1,0 +1,59 @@
+name: Forge 2 Windows
+on:
+  push:
+    branches: [feature/forge-2, main]
+    paths: ['src/Forge/**', 'packaging/**', '.github/workflows/forge-v2.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish standalone Windows x64
+        shell: pwsh
+        run: |
+          dotnet publish src/Forge -c Release -o dist
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item src/Forge/NOTICE.md,LICENSE dist
+      - name: Offline regression checks and screenshots
+        shell: pwsh
+        run: |
+          $proc=Start-Process ./dist/NetSecForge.exe -WindowStyle Hidden -ArgumentList '--test' -PassThru -Wait
+          if ($proc.ExitCode) { Get-Content test-error.txt; exit 1 }
+          Get-Content checks/passed.txt
+      - name: Build current-user installer
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging/Forge.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-FileHash dist/*.exe | Format-List | Out-File dist/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NetSec-Forge-Windows-x64
+          path: |
+            dist/*.exe
+            dist/SHA256.txt
+            dist/LICENSE
+            dist/NOTICE.md
+      - name: Read-only live WinGet integration
+        shell: pwsh
+        run: |
+          winget --version
+          if ($LASTEXITCODE) { exit 1 }
+          $proc=Start-Process ./dist/NetSecForge.exe -WindowStyle Hidden -ArgumentList '--test --online' -PassThru -Wait
+          if ($proc.ExitCode) { Get-Content test-error.txt; exit 1 }
+          Get-Content checks/passed.txt
+          Get-Content checks/audit.tsv | Where-Object { $_ -match 'REVIEW' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Forge-validation
+          path: |
+            checks/
+            test-error.txt
