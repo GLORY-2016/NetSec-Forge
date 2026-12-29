@@ -26,10 +26,14 @@ static class Program
             using var db=new Store(Path.Combine(Folder,"library.db"));
             var vm=new ForgeViewModel(db,new Winget());
             vm.ResetInterrupted();
+            var selected=args.Length>0&&args[0] is "--install" or "-i"?Integration.Resolve(args):null;
+            if(selected!=null&&args.Contains("--yes"))return Integration.InstallSilent(vm,selected);
             var win=new Shell(vm);
+            if(selected!=null)win.Preselect(selected);
             app.MainWindow=win;
             return app.Run(win);
         }catch(Exception e){
+            if(args.Contains("--yes"))return 3;
             if(check){File.WriteAllText("test-error.txt",e.ToString());return 1;}
             MessageBox.Show(e.Message,"NetSec Forge",MessageBoxButton.OK,MessageBoxImage.Error);
             return 1;

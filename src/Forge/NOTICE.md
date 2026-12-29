@@ -1,4 +1,4 @@
-NetSec Forge uses brand paths and colors from https://github.com/simple-icons/simple-icons/tree/11.15.0 (CC0-1.0). Names and marks identify their respective owners. Inclusion does not imply affiliation. Some marks have been recolored for contrast. Package IDs and website facts were cross-checked against the WinGet community repository and ChrisTitusTech/winutil config/applications.json. This is an independent catalog. Third-party programs are not bundled.
+NetSec Forge uses brand paths and colors from https://github.com/simple-icons/simple-icons/tree/11.15.0 and the upstream Simple Icons collection (CC0-1.0). Names and marks identify their respective owners. Inclusion does not imply affiliation. Some marks have been recolored for contrast. Package IDs and website facts include identifiers from ChrisTitusTech/winutil config/applications.json. CI checks identifiers against the WinGet source. This is an independent catalog. Third-party programs are not bundled.
 
 # CC0 1.0 Universal
 

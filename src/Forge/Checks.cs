@@ -26,9 +26,10 @@ public static class Checks
     public static async Task<string> Run(string folder,bool live){
         List<string> results=[];
         void Check(bool ok,string title){if(!ok)throw new Exception(title);results.Add(title);}
+        Check(Integration.Resolve(["--install","Git","7zip.7zip","--yes"]).Count==2,"CLI resolution");
         Check(Data.Catalog.Length>=200&&Data.Catalog.DistinctBy(p=>p.Id).Count()==Data.Catalog.Length,"Unique catalog");
         Check(Data.Catalog.All(p=>Data.Https(p.Url)&&(p.Manual||Data.ValidId(p.Id))),"Safe catalog URL and ID");
-        Check(Data.Sets.Length==10&&Data.Sets.SelectMany(x=>x).All(i=>Data.Catalog.Count(p=>p.Key==i)==1),"Collections");
+        Check(Data.Catalog.Where(p=>!p.Manual).All(p=>p.Snapshot!=""&&p.Snapshot!="REVIEW"),"Dated version snapshot"); Check(Data.Sets.Length==10&&Data.Sets.SelectMany(x=>x).All(i=>Data.Catalog.Count(p=>p.Key==i)==1),"Collections");
         Check(!Data.ValidId("a.b --force")&&!Data.ValidId("-a.b")&&!Data.ValidId("a.b\n")&&!Data.Https("file:///test")&&!Data.Https("http://example.org"),"Reject invalid inputs");
         Check(Data.Import("[\"Git\",\"a.b --force\",\"WinRAR\",\"WSL + Ubuntu\"]").SequenceEqual(new[]{"Git.Git","RARLab.WinRAR","Canonical.Ubuntu.2404"}),"Import v1");
         Check(Data.Import("{\"Packages\":[\"Git.Git\",\"git.git\"]}").Length==1,"Import v2");

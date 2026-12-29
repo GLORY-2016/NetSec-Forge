@@ -124,7 +124,12 @@ public class Winget
         if(job.Target!=""&&current.Version!=job.Target)return job with{Status="changed",Note=job.Target+" → "+current.Version};
         if(job.Before==current.Version)return job with{Status="pending",Note="WinGet · "+current.Version};
         string[] mode=job.Before==""?["install","--no-upgrade"]:["upgrade"];
-        var res=await Invoke(default,[..mode,"--id",p.Id,"--exact","--version",current.Version,"--silent","--accept-package-agreements","--accept-source-agreements"]);
+        string[] args=[..mode,"--id",p.Id,"--exact","--version",current.Version,"--silent","--accept-package-agreements","--accept-source-agreements"];
+        var res=await Invoke(default,args);
+        if(unchecked((uint)res.Code)==0x8A150008){
+            await Task.Delay(2500);
+            res=await Invoke(default,args);
+        }
         string? observed=null;
         if(res.Ok)for(int i=0;i<2 && observed!=current.Version;i++){
             try{observed=(await Scan(default,p.Id)).FirstOrDefault(x=>x.Id.Equals(p.Id,StringComparison.OrdinalIgnoreCase))?.Version;}catch{}

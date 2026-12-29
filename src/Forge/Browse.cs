@@ -29,6 +29,7 @@ public partial class Shell
         
         if(l!=null)return l.Version+(l.Offer!=""?" → "+l.Offer:"  ·  "+Nav[3]);
         if(p.Manual&&v=="")return T("Manual setup","تثبيت يدوي","Manuel");
+        if(v==""&&p.Snapshot!="")return T("Catalog","الكتالوج","Catalogue")+"  ·  "+p.Snapshot;
         if(v=="")return T("Version unknown","الإصدار غير معروف","Version inconnue");
         return T("Available","المتاح","Disponible")+"  "+v;
     }
@@ -37,6 +38,7 @@ public partial class Shell
         var title=Txt(p.Name,15,null,true);title.ToolTip=p.Name;title.FlowDirection=FlowDirection.LeftToRight;
         title.TextAlignment=Rtl?TextAlignment.Right:TextAlignment.Left;
         var version=Txt(VersionLine(p),12,vm.Local(p)!=null?Mint:Sub);labels[p.Id]=version;
+        version.ToolTip=vm.Meta(p).Checked!=default?vm.Meta(p).Checked.ToString("g"):p.Snapshot==""?p.Id:"WinGet  ·  2026-12-29";
         var desc=Stack(title,Gap(version,0,4));
         var top=Pair(Gap(Logo(p),0,0,11),Pair(desc,Icon(star?"\uE735":"\uE734",()=>{
             if(star)S.Stars.Remove(p.Id);else S.Stars.Add(p.Id);vm.Save();ShowPage(false);

@@ -26,6 +26,7 @@ public partial class Shell
             Field(T("Publisher","الناشر","Éditeur"),Val(d.Publisher));
             Field(T("Installed version","الإصدار المثبّت","Version installée"),vm.Local(p)?.Version??"—");
             Field(T("Latest in source","الأحدث في المصدر","Version disponible"),Val(vm.Latest(p)));
+            if(vm.Latest(p)==""&&p.Snapshot!="")Field("WinGet · 2026-12-29",p.Snapshot);
             Field(T("License","الترخيص","Licence"),Val(d.License));
             Field(T("Download","حجم التنزيل","Taille"),d.Bytes>0?ProgressData.Size(d.Bytes):no);
             Field(T("Prerequisites","المتطلبات","Prérequis"),string.Join(", ",p.Needs.Append(d.Requirements).Where(v=>v!="")));
@@ -99,9 +100,10 @@ public partial class Shell
         Setting(T("Fetch missing icons from publisher sites","جلب الشعارات الناقصة من مواقع الناشرين","Charger les icônes des éditeurs"),Picker(T("Off|On","معطّل|مفعّل","Non|Oui").Split('|'),S.WebsiteIcons?1:0,i=>{S.WebsiteIcons=i==1;vm.Save();ShowPage();}));
         Setting(T("Export scanned software list","تصدير قائمة البرامج المفحوصة","Exporter la liste détectée"),Btn("JSON",()=>Export(true)));
         Setting(T("App Installer for WinGet","مثبّت تطبيقات Windows","App Installer"),Btn("Microsoft Store  ↗",()=>Open("https://apps.microsoft.com/detail/9nblggh4nns1")));
+        Setting(T("Check catalog and release","فحص المكتبة وإصدار البرنامج","Catalogue et version"),Btn("GitHub  ↻",()=>_=Sync()));
         Setting("NetSec Forge  2.0.0-preview.1",Btn(T("Releases","الإصدارات","Versions")+"  ↗",()=>Open("https://github.com/GLORY-2016/NetSec-Forge/releases")));
         InfoLine(T("The catalog uses WinGet and GitHub. Details may contact the installer host for size. Library, versions and history stay on this PC. Installers can request administrator rights.","تستخدم المكتبة WinGet وGitHub وقد تتصل بخادم المثبّت لمعرفة الحجم. تُحفظ الإصدارات والسجل محليًا. قد تطلب برامج التثبيت صلاحيات المسؤول.","Le catalogue utilise WinGet et GitHub. Les détails peuvent demander la taille au serveur. Historique et versions sont locaux. Une élévation peut être demandée."));
-        InfoLine("Simple Icons 11.15.0  ·  CC0-1.0  ·  © respective trademark owners");
+        InfoLine("Simple Icons  ·  CC0-1.0  ·  © respective trademark owners");
     }
     void History(){
         Heading(Nav[8]);

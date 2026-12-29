@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Forge;
 
-public record Package(int Key,string Id,string Name,int Cat,string Url="",string Icon="",string Color="",string Kind="",string Tags="")
+public record Package(int Key,string Id,string Name,int Cat,string Url="",string Icon="",string Color="",string Kind="",string Tags="",string Snapshot="")
 {
     public bool Manual => Id.StartsWith("Manual.", StringComparison.Ordinal);
     public string PublisherKey => Id.Split('.')[0];

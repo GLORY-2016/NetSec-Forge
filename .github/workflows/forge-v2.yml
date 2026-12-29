@@ -50,6 +50,15 @@ jobs:
           if ($proc.ExitCode) { Get-Content test-error.txt; exit 1 }
           Get-Content checks/passed.txt
           Get-Content checks/audit.tsv
+      - name: Install one small reader on the disposable hosted runner and verify the detected version
+        if: github.repository == 'GLORY-2016/NetSec-Forge'
+        shell: pwsh
+        run: |
+          $app = Join-Path $PWD 'dist/NetSecForge.exe'
+          $p = Start-Process -FilePath $app -WindowStyle Hidden -ArgumentList '--install SumatraPDF.SumatraPDF --yes' -Wait -PassThru
+          Write-Output "CLI exit $($p.ExitCode)"
+          winget list --id SumatraPDF.SumatraPDF --exact --source winget --disable-interactivity
+          if ($LASTEXITCODE -or $p.ExitCode) { exit 1 }
       - uses: actions/upload-artifact@v6
         if: always()
         with:
